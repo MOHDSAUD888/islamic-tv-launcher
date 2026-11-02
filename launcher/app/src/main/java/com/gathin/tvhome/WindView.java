@@ -38,6 +38,14 @@ final class WindView extends View {
     private MapArea area;
     private float speed = SPEED;
     private boolean running;
+    /**
+     * Storm eyes on screen and how far the forecast model's own vortex sits from each, in pixels: {x, y, dx, dy}.
+     * The model places a storm a little off where the satellite sees it; near each storm the wind is read that far
+     * away, so its circulation turns around the real eye.
+     */
+    private float[][] eyes = new float[0][];
+    /** Within inner pixels of an eye the wind is moved fully; it fades out by outer. */
+    private float inner, outer;
 
     WindView(Context context) {
         super(context);
@@ -54,7 +62,7 @@ final class WindView extends View {
     }
 
     /** The wind as {speed km/h, direction it blows from} per Overlays.windGrid() point. */
-    void setWind(double[][] wind, MapArea a) {
+    void setWind(double[][] wind, MapArea a, double[][] storms) {
         int c = Overlays.WIND_COLS;
         int r = wind.length / c;
         // sample() reads a 2x2 cell; a short answer (a cached one from another grid, or fewer places) has none.
@@ -73,7 +81,58 @@ final class WindView extends View {
         speed = SPEED * (float) Math.sqrt(MapArea.SPANS[0] / a.lonSpan());
         u = nu;
         v = nv;
+        eyes = alignToStorms(storms);
         for (int i = 0; i < PARTICLES; i++) spawn(i, true);
+    }
+
+    /**
+     * For each storm (lat, lon), the model's vortex near it: the grid cell with the strongest cyclonic turning within
+     * 6°, refined to the turning-weighted centre of it and its neighbours. Left out when the grid is too coarse to
+     * show a vortex, when there is none, or when it is too far off to be the same storm.
+     */
+    private float[][] alignToStorms(double[][] storms) {
+        double step = Overlays.windStep(area);
+        float pxPerDeg = (float) (getResources().getDisplayMetrics().widthPixels / area.lonSpan());
+        inner = 3f * pxPerDeg;
+        outer = 7f * pxPerDeg;
+        if (storms == null || step > 2.6) return new float[0][];
+        java.util.List<float[]> out = new java.util.ArrayList<>();
+        for (double[] st : storms) {
+            double sign = st[0] >= 0 ? 1 : -1;   // cyclones turn anticlockwise in the north, clockwise in the south
+            float[] turn = new float[rows * cols];
+            int best = -1;
+            for (int r = 1; r < rows - 1; r++) {
+                double lat = area.lat1 - r * step;
+                double cos = Math.max(0.2, Math.cos(Math.toRadians(lat)));
+                for (int k = 1; k < cols - 1; k++) {
+                    double lon = area.lon0 + k * step;
+                    if (Math.hypot(lat - st[0], lon - st[1]) > 6) continue;
+                    int i = r * cols + k;
+                    // Relative vorticity: dv/dx - du/dy, rows running south.
+                    double z = (v[i + 1] - v[i - 1]) / (2 * step * cos) - (u[i - cols] - u[i + cols]) / (2 * step);
+                    turn[i] = (float) (z * sign);
+                    if (best < 0 || turn[i] > turn[best]) best = i;
+                }
+            }
+            if (best < 0 || turn[best] < 8) continue;
+            double wr = 0, wk = 0, sum = 0;
+            int br = best / cols, bk = best % cols;
+            for (int r = br - 1; r <= br + 1; r++) {
+                for (int k = bk - 1; k <= bk + 1; k++) {
+                    float t = turn[r * cols + k];
+                    if (t <= 0) continue;
+                    wr += r * t;
+                    wk += k * t;
+                    sum += t;
+                }
+            }
+            double mLat = area.lat1 - wr / sum * step, mLon = area.lon0 + wk / sum * step;
+            if (Math.hypot(mLat - st[0], mLon - st[1]) > 5) continue;
+            out.add(new float[]{area.x(st[1], getResources().getDisplayMetrics().widthPixels),
+                    area.y(st[0], getResources().getDisplayMetrics().heightPixels),
+                    (float) ((mLon - st[1]) * pxPerDeg), (float) ((st[0] - mLat) * pxPerDeg)});
+        }
+        return out.toArray(new float[0][]);
     }
 
     void start() {
@@ -97,6 +156,13 @@ final class WindView extends View {
 
     /** The wind at a screen point, bilinear between the grid points, as {u, v} km/h. */
     private void sample(float x, float y, float[] out) {
+        for (float[] e : eyes) {
+            float dist = (float) Math.hypot(x - e[0], y - e[1]);
+            if (dist >= outer) continue;
+            float w = dist <= inner ? 1f : 1f - (dist - inner) / (outer - inner);
+            x += e[2] * w;
+            y += e[3] * w;
+        }
         float gx = x / getWidth() * (cols - 1);
         float gy = (float) (area.latSpan() * y / getHeight() / Overlays.windStep(area));
         int x0 = Math.max(0, Math.min(cols - 2, (int) gx)), y0 = Math.max(0, Math.min(rows - 2, (int) gy));

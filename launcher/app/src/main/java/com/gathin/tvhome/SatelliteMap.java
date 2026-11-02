@@ -293,7 +293,6 @@ final class SatelliteMap {
         frame.setPixels(px, 0, width, 0, 0, width, height);
         Canvas c = new Canvas(frame);
         if (borders != null) borders.draw(c, area, width, height, context.getResources().getDisplayMetrics().density);
-        labels(c, homeLat, homeLon, homeName, utcMillis);
         return frame;
     }
 
@@ -439,6 +438,23 @@ final class SatelliteMap {
         return 0xFF000000 | clamp(r) << 16 | clamp(g) << 8 | clamp(b);
     }
 
+    /**
+     * The place names and the home marker on a transparent picture of their own, shown above the clouds and the wind
+     * so a name on a white cloud or under the streaks still reads; each name has a dark outline.
+     */
+    Bitmap labelLayer(double homeLat, double homeLon, String homeName, long utcMillis) {
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        labels(new Canvas(out), homeLat, homeLon, homeName, utcMillis);
+        return out;
+    }
+
+    /** Text with a dark outline under it, readable on white cloud as on dark land. */
+    private static void outlined(Canvas c, String s, float x, float y, Paint fill, Paint outline) {
+        outline.setTextSize(fill.getTextSize());
+        c.drawText(s, x, y, outline);
+        c.drawText(s, x, y, fill);
+    }
+
     private void labels(Canvas c, double homeLat, double homeLon, String homeName, long utcMillis) {
         float d = context.getResources().getDisplayMetrics().density;
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -452,7 +468,13 @@ final class SatelliteMap {
         text.setTypeface(face);
         text.setTextSize(11f * d);
         text.setColor(0xF2FFFFFF);
-        text.setShadowLayer(4 * d, 0, d * 0.8f, 0xE6000000);
+        text.setShadowLayer(3 * d, 0, d * 0.6f, 0x99000000);
+        Paint outline = new Paint(text);
+        outline.clearShadowLayer();
+        outline.setStyle(Paint.Style.STROKE);
+        outline.setStrokeWidth(2.6f * d);
+        outline.setStrokeJoin(Paint.Join.ROUND);
+        outline.setColor(0xD9000000);
         dot.setColor(0xFFFFFFFF);
         dot.setShadowLayer(3 * d, 0, 0, 0xCC000000);
         // The most important places first; a name that would overlap one already drawn is left out.
@@ -473,7 +495,7 @@ final class SatelliteMap {
             if (clash) continue;
             taken.add(box);
             c.drawCircle(x, y, 2.4f * d, dot);
-            c.drawText(city.name, tx, y + 4 * d, text);
+            outlined(c, city.name, tx, y + 4 * d, text, outline);
         }
         // Home: a glowing ring, blue by day and gold by night, and a larger name.
         float hx = x(homeLon), hy = y(homeLat);
@@ -491,7 +513,7 @@ final class SatelliteMap {
         c.drawCircle(hx, hy, 9 * d, ring);
         text.setTextSize(15 * d);
         text.setColor(0xFFFFFFFF);
-        c.drawText(homeName, hx + 14 * d, hy + 5 * d, text);
+        outlined(c, homeName, hx + 14 * d, hy + 5 * d, text, outline);
     }
 
     private float x(double lon) {

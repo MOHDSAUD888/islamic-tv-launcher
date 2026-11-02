@@ -91,6 +91,26 @@ final class Cyclones {
         }
     }
 
+    /**
+     * Where the storm is at this instant: between the two track points around it (the last advisory and the first
+     * forecast), so the symbol keeps up with the clouds instead of staying where the last advisory put it hours ago.
+     * The event's own position when the track does not cover the instant.
+     */
+    static double[] positionAt(Storm s, long utc) {
+        Point before = null, after = null;
+        for (Point p : s.track) {
+            if (p.utc <= 0) continue;
+            if (p.utc <= utc && (before == null || p.utc > before.utc)) before = p;
+            if (p.utc > utc && (after == null || p.utc < after.utc)) after = p;
+        }
+        if (before != null && after != null) {
+            double t = (utc - before.utc) / (double) (after.utc - before.utc);
+            return new double[]{before.lat + (after.lat - before.lat) * t, before.lon + (after.lon - before.lon) * t};
+        }
+        if (before != null && utc - before.utc < 12 * 3_600_000L) return new double[]{before.lat, before.lon};
+        return new double[]{s.lat, s.lon};
+    }
+
     private static Storm parse(JSONObject event, JSONObject geometry, long now) throws Exception {
         Storm s = new Storm();
         JSONObject p = event.getJSONObject("properties");

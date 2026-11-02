@@ -96,7 +96,7 @@ final class Overlays {
         if (layers.on(SatLayers.HEAT) && due("heat.png", 360)) {
             any |= get(GIBS + box + "&LAYERS=VIIRS_NOAA20_Thermal_Anomalies_375m_All&WIDTH=" + width + "&HEIGHT=" + height, "heat.png");
         }
-        if (layers.on(SatLayers.TEMPS) && due("temps.json", 30)) any |= points(coords, "temperature_2m", "temps.json");
+        if (layers.on(SatLayers.TEMPS) && due(temps(coords), 30)) any |= points(coords, "temperature_2m", temps(coords));
         if (layers.on(SatLayers.WIND) && due("wind.json", 60)) {
             any |= points(windGrid(area), "wind_speed_10m,wind_direction_10m", "wind.json");
         }
@@ -223,7 +223,7 @@ final class Overlays {
 
     /** Each city's temperature in a small pill under its name, coloured from cool blue to hot red. */
     private void temperatures(Canvas c, List<Cities.City> cities) {
-        double[][] values = read("temps.json", 1);
+        double[][] values = read(temps(Cities.coords(cities)), 1);
         if (values == null) return;
         float d = context.getResources().getDisplayMetrics().density;
         Paint text = textPaint(10 * d, 0xFF101010);
@@ -263,6 +263,11 @@ final class Overlays {
         if (t < 29) return 0xFFFFC94A;
         if (t < 34) return 0xFFFF9A3C;
         return 0xFFFF6A4A;
+    }
+
+    /** The temperatures' file for this list of places, so a changed list never shows another place's value. */
+    private static String temps(double[][] coords) {
+        return "temps_" + Integer.toHexString(java.util.Arrays.deepHashCode(coords)) + ".json";
     }
 
     // ---- wind ----

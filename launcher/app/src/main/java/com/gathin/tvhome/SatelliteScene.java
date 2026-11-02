@@ -54,7 +54,7 @@ final class SatelliteScene {
     private final SatelliteMap map;
     private final Overlays overlays;
     private final SatLayers layers;
-    private final ImageView back, front, overlayView;
+    private final ImageView back, front, overlayView, labelView;
     private final WindView windView;
     private final View holder, liveDot, layersBtn, moveBtn;
     private final GlassPanel movePanel;
@@ -109,6 +109,7 @@ final class SatelliteScene {
         back = root.findViewById(R.id.satBack);
         front = root.findViewById(R.id.satFront);
         overlayView = root.findViewById(R.id.satOverlay);
+        labelView = root.findViewById(R.id.satLabels);
         stormLayer = root.findViewById(R.id.satStorms);
         clockCard = root.findViewById(R.id.satClockCard);
         forecastCard = root.findViewById(R.id.satForecast);
@@ -269,6 +270,7 @@ final class SatelliteScene {
             pendingOverlay = null;
         } else {
             overlayView.setImageDrawable(null);
+            labelView.setImageDrawable(null);
             showStorms(new ArrayList<>(), new float[0][]);
             windView.stop();
             windView.setVisibility(View.GONE);
@@ -410,9 +412,17 @@ final class SatelliteScene {
     private void showOverlays(int gen) {
         if (gen != generation) return;
         MapArea area = map.area();
-        Bitmap picture;
+        long now = System.currentTimeMillis();
+        // Each storm where it is now on its track, so the symbol, the name and the wind's eye sit on the clouds.
+        for (Cyclones.Storm st : storms) {
+            double[] p = Cyclones.positionAt(st, now);
+            st.lat = p[0];
+            st.lon = p[1];
+        }
+        Bitmap picture, names;
         try {
             picture = overlays.draw(Cities.visible(area));
+            names = map.labelLayer(lat, lon, city, now);
             if (layers.on(SatLayers.STORMS)) map.drawStorms(new Canvas(picture), storms);
         } catch (Exception | OutOfMemoryError e) {
             return;
@@ -421,14 +431,19 @@ final class SatelliteScene {
         double[][] wind = windOn ? overlays.wind() : null;
         List<Cyclones.Storm> list = stormsOn ? storms : new ArrayList<>();
         float[][] at = new float[list.size()][];
-        for (int i = 0; i < at.length; i++) at[i] = map.position(list.get(i).lat, list.get(i).lon);
+        double[][] eyes = new double[list.size()][];
+        for (int i = 0; i < at.length; i++) {
+            at[i] = map.position(list.get(i).lat, list.get(i).lon);
+            eyes[i] = new double[]{list.get(i).lat, list.get(i).lon};
+        }
         handler.post(() -> {
             if (!running || gen != generation) return;
             Runnable apply = () -> {
                 overlayView.setImageBitmap(picture);
+                labelView.setImageBitmap(names);
                 if (wind != null) {
                     windView.setVisibility(View.VISIBLE);
-                    windView.setWind(wind, area);
+                    windView.setWind(wind, area, eyes);
                     windView.start();
                 } else {
                     windView.stop();
@@ -521,7 +536,12 @@ final class SatelliteScene {
     /** What makes two storm lists draw differently: names, positions and track lengths. */
     private static String key(List<Cyclones.Storm> list) {
         StringBuilder k = new StringBuilder();
-        for (Cyclones.Storm s : list) k.append(s.name).append(s.lat).append(s.lon).append(s.track.size()).append(';');
+        // Not the position: that is moved along the track as time goes on.
+        for (Cyclones.Storm s : list) {
+            k.append(s.name).append(s.track.size());
+            if (!s.track.isEmpty()) k.append(s.track.get(s.track.size() - 1).utc);
+            k.append(';');
+        }
         return k.toString();
     }
 

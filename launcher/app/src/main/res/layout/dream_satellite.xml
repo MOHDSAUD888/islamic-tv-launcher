@@ -40,6 +40,14 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+        <!-- Place names and the home marker (SatelliteMap.labelLayer), above the clouds and the wind. -->
+        <ImageView
+            android:id="@+id/satLabels"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:importantForAccessibility="no" />
+
         <FrameLayout
             android:id="@+id/satStorms"
             android:layout_width="match_parent"
