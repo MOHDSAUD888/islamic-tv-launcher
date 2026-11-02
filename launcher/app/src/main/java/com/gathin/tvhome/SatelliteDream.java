@@ -1,23 +1,41 @@
 package com.gathin.tvhome;
 
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.dreams.DreamService;
+import android.view.KeyEvent;
+import android.view.View;
 
 /**
- * Screensaver: the Live Satellite view (SatelliteScene), Zoom Earth style. Not interactive, so any key wakes the
- * TV; the Map Layers menu shows which layers are on, as picked in the Live Satellite app (SatelliteActivity).
+ * Screensaver: the Live Satellite view (SatelliteScene), Zoom Earth style. Interactive: the arrows move between the
+ * round Map Layers button and its popup, OK opens the popup or switches a layer, Back closes the popup and then the
+ * screensaver, and OK pressed twice quickly goes straight to Home.
  */
 public class SatelliteDream extends DreamService {
 
+    /** Two OK presses closer than this are a double press. */
+    private static final long DOUBLE_PRESS_MS = 350;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private SatelliteScene scene;
+    /** A first OK press waiting to see whether a second follows. */
+    private boolean okPending;
+
+    private final Runnable singlePress = () -> {
+        okPending = false;
+        View focused = getWindow().getCurrentFocus();
+        if (focused != null) focused.performClick();
+    };
 
     @Override
     public void onAttachedToWindow() {
         super.onAttachedToWindow();
-        setInteractive(false);
+        setInteractive(true);
         setFullscreen(true);
         setScreenBright(false);
         setContentView(R.layout.dream_satellite);
-        scene = new SatelliteScene(this, getWindow().getDecorView(), false);
+        scene = new SatelliteScene(this, getWindow().getDecorView(), true);
     }
 
     @Override
@@ -28,13 +46,51 @@ public class SatelliteDream extends DreamService {
 
     @Override
     public void onDreamingStopped() {
+        handler.removeCallbacks(singlePress);
         scene.stop();
         super.onDreamingStopped();
     }
 
     @Override
     public void onDetachedFromWindow() {
+        handler.removeCallbacks(singlePress);
         if (scene != null) scene.stop();
         super.onDetachedFromWindow();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+                || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (okPending) {
+                    handler.removeCallbacks(singlePress);
+                    okPending = false;
+                    goHome();
+                } else {
+                    okPending = true;
+                    handler.postDelayed(singlePress, DOUBLE_PRESS_MS);
+                }
+            }
+            return true;
+        }
+        // Back closes the popup first; with it closed, DreamService's own Back ends the screensaver.
+        if (key == KeyEvent.KEYCODE_BACK && scene != null && scene.isMenuOpen()) {
+            if (event.getAction() == KeyEvent.ACTION_UP) scene.closeMenu();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Ends the screensaver on Home, whatever was on screen before it started. */
+    private void goHome() {
+        try {
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .setPackage(getPackageName()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception ignored) {
+            // waking up still shows what was there
+        }
+        wakeUp();
     }
 }

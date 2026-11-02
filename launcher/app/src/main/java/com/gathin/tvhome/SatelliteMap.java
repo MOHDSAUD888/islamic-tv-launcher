@@ -34,8 +34,10 @@ import java.util.TimeZone;
  */
 final class SatelliteMap {
 
-    /** 16:9 in degrees. The server sends black north of about 45°N, so the map stops there. */
-    static final double LON0 = 26, LON1 = 126, LAT0 = -11.25, LAT1 = 45;
+    /** 16:9 in degrees, zoomed so all of India fits top to bottom, Kashmir to Kanyakumari and Indira Point. */
+    static final double LON0 = 52, LON1 = 112, LAT0 = 5, LAT1 = 38.75;
+    /** The area the base maps in assets/satellite were made for; the map's area is cut out of them. */
+    private static final double ASSET_LON0 = 26, ASSET_LON1 = 126, ASSET_LAT0 = -11.25, ASSET_LAT1 = 45;
     /** The satellite layers are fetched this many times larger than the screen, then scaled down when decoded. */
     private static final int OVERSAMPLE = 2;
     /** Meteosat-IODC takes a picture every 15 minutes. */
@@ -48,12 +50,12 @@ final class SatelliteMap {
     /** Places named on the map, with their {lat, lon}. */
     static final String[] CITIES = {"New Delhi", "Mumbai", "Kolkata", "Chennai", "Bengaluru", "Hyderabad",
             "Ahmedabad", "Jaipur", "Patna", "Karachi", "Lahore", "Dhaka", "Kathmandu", "Colombo", "Dubai", "Muscat",
-            "Riyadh", "Tehran", "Kabul", "Bangkok", "Yangon", "Tashkent", "Baghdad"};
+            "Kabul", "Bangkok", "Yangon", "Srinagar", "Bhopal", "Guwahati", "Thiruvananthapuram"};
     static final double[][] COORDS = {{28.61, 77.21}, {19.08, 72.88}, {22.57, 88.36}, {13.08, 80.27},
             {12.97, 77.59}, {17.39, 78.49}, {23.02, 72.57}, {26.91, 75.79}, {25.59, 85.14}, {24.86, 67.01},
             {31.55, 74.34}, {23.81, 90.41}, {27.72, 85.32}, {6.93, 79.86}, {25.20, 55.27}, {23.59, 58.41},
-            {24.71, 46.68}, {35.69, 51.39}, {34.56, 69.21}, {13.76, 100.50}, {16.87, 96.20}, {41.30, 69.24},
-            {33.31, 44.37}};
+            {34.56, 69.21}, {13.76, 100.50}, {16.87, 96.20}, {34.08, 74.80}, {23.26, 77.41}, {26.14, 91.74},
+            {8.52, 76.94}};
     /** Names that go on the left of their dot, so close neighbours do not overlap. */
     static final String[] LEFT = {"Bengaluru", "Ahmedabad", "Lahore"};
 
@@ -68,9 +70,20 @@ final class SatelliteMap {
         this.context = context.getApplicationContext();
         this.width = width;
         this.height = height;
-        dir = new File(context.getCacheDir(), "satellite");
+        dir = new File(context.getCacheDir(), "satellite_india");
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
+        // Pictures cached for the earlier, wider area would draw stretched; drop them.
+        deleteDir(new File(context.getCacheDir(), "satellite"));
+    }
+
+    static void deleteDir(File old) {
+        File[] files = old.listFiles();
+        if (files == null) return;
+        //noinspection ResultOfMethodCallIgnored
+        for (File f : files) f.delete();
+        //noinspection ResultOfMethodCallIgnored
+        old.delete();
     }
 
     /**
@@ -214,7 +227,7 @@ final class SatelliteMap {
     Bitmap compose(long slot, double homeLat, double homeLon, String homeName) {
         if (base == null) base = asset("satellite/day.jpg");
         if (lights == null) lights = asset("satellite/night.jpg");
-        if (borders == null) borders = decodeAsset("satellite/borders.png", Bitmap.Config.ARGB_8888);
+        if (borders == null) borders = crop(decodeAsset("satellite/borders.png", Bitmap.Config.ARGB_8888));
         if (base == null || lights == null) return null;
         long utcMillis = slot;
         int[] sat = cached("nat" + slot);
@@ -443,8 +456,21 @@ final class SatelliteMap {
 
     /** A base map from the APK as pixels at map size. */
     private int[] asset(String name) {
-        Bitmap b = decodeAsset(name, Bitmap.Config.ARGB_8888);
+        Bitmap b = crop(decodeAsset(name, Bitmap.Config.ARGB_8888));
         return b == null ? null : toPixels(b);
+    }
+
+    /** The map's area cut out of a picture of the assets' area. */
+    private static Bitmap crop(Bitmap b) {
+        if (b == null) return null;
+        int w = b.getWidth(), h = b.getHeight();
+        int x0 = (int) Math.round((LON0 - ASSET_LON0) / (ASSET_LON1 - ASSET_LON0) * w);
+        int x1 = (int) Math.round((LON1 - ASSET_LON0) / (ASSET_LON1 - ASSET_LON0) * w);
+        int y0 = (int) Math.round((ASSET_LAT1 - LAT1) / (ASSET_LAT1 - ASSET_LAT0) * h);
+        int y1 = (int) Math.round((ASSET_LAT1 - LAT0) / (ASSET_LAT1 - ASSET_LAT0) * h);
+        Bitmap out = Bitmap.createBitmap(b, x0, y0, x1 - x0, y1 - y0);
+        if (out != b) b.recycle();
+        return out;
     }
 
     private Bitmap decodeAsset(String name, Bitmap.Config config) {

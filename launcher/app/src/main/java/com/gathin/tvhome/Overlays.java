@@ -51,9 +51,11 @@ final class Overlays {
         this.context = context.getApplicationContext();
         this.width = width;
         this.height = height;
-        dir = new File(context.getCacheDir(), "overlays");
+        dir = new File(context.getCacheDir(), "overlays_india");
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
+        // Layers cached for the earlier, wider area (and its wind grid and cities) no longer line up.
+        SatelliteMap.deleteDir(new File(context.getCacheDir(), "overlays"));
         layers = new SatLayers(context);
     }
 

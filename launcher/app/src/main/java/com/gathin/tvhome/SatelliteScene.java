@@ -56,7 +56,7 @@ final class SatelliteScene {
     private final SatLayers layers;
     private final ImageView back, front, overlayView;
     private final WindView windView;
-    private final View holder, liveDot;
+    private final View holder, liveDot, layersBtn;
     private final FrameLayout stormLayer;
     private final GlassPanel clockCard, forecastCard, liveCard, menuCard;
     private final TextView nowTemp, nowText, time, liveLabel;
@@ -101,6 +101,7 @@ final class SatelliteScene {
         liveCard = root.findViewById(R.id.satLive);
         menuCard = root.findViewById(R.id.satMenu);
         menuRows = root.findViewById(R.id.satMenuRows);
+        layersBtn = root.findViewById(R.id.satLayersBtn);
         liveDot = root.findViewById(R.id.satLiveDot);
         liveLabel = root.findViewById(R.id.satLiveLabel);
         nowTemp = root.findViewById(R.id.satNowTemp);
@@ -122,6 +123,10 @@ final class SatelliteScene {
         ((FrameLayout) root.findViewById(R.id.satWind)).addView(windView,
                 new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         buildMenu();
+        layersBtn.setBackground(circleBackground(ctx.getResources().getDisplayMetrics().density));
+        layersBtn.setOnClickListener(v -> toggleMenu());
+        layersBtn.setOnFocusChangeListener((v, focused) ->
+                v.animate().scaleX(focused ? 1.12f : 1f).scaleY(focused ? 1.12f : 1f).setDuration(150).start());
         time.setText("Satellite  ·  loading pictures…");
         Weather.Now cached = Weather.cached(ctx);
         if (cached != null) showWeather(cached);
@@ -158,7 +163,45 @@ final class SatelliteScene {
         handler.post(syncTick);
         handler.post(step);
         startMotion();
-        if (interactive && menuRows.getChildCount() > 0) menuRows.getChildAt(0).requestFocus();
+        if (interactive) layersBtn.requestFocus();
+    }
+
+    /** The layers button: opens the Map Layers popup above it, or closes it. */
+    private void toggleMenu() {
+        if (closeMenu()) return;
+        menuCard.setVisibility(View.VISIBLE);
+        menuCard.setAlpha(0f);
+        menuCard.setTranslationY(12 * ctx.getResources().getDisplayMetrics().density);
+        menuCard.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        if (menuRows.getChildCount() > 0) menuRows.getChildAt(0).requestFocus();
+    }
+
+    boolean isMenuOpen() {
+        return menuCard.getVisibility() == View.VISIBLE;
+    }
+
+    /** Closes the Map Layers popup and gives focus back to its button. False when it was not open. */
+    boolean closeMenu() {
+        if (menuCard.getVisibility() != View.VISIBLE) return false;
+        menuCard.animate().cancel();
+        menuCard.setVisibility(View.GONE);
+        layersBtn.requestFocus();
+        return true;
+    }
+
+    private static StateListDrawable circleBackground(float d) {
+        GradientDrawable focused = new GradientDrawable();
+        focused.setShape(GradientDrawable.OVAL);
+        focused.setColor(0x59FFFFFF);
+        focused.setStroke(Math.max(2, Math.round(2 * d)), 0xFFFFFFFF);
+        GradientDrawable plain = new GradientDrawable();
+        plain.setShape(GradientDrawable.OVAL);
+        plain.setColor(0x66101418);
+        plain.setStroke(Math.max(1, Math.round(d)), 0x8CFFFFFF);
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, focused);
+        s.addState(new int[]{}, plain);
+        return s;
     }
 
     void stop() {

@@ -29,6 +29,11 @@ public class SatelliteActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        if (!scene.closeMenu()) super.onBackPressed();
+    }
+
+    @Override
     protected void onStop() {
         scene.stop();
         super.onStop();
