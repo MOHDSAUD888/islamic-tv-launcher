@@ -29,10 +29,13 @@ public class GlassView extends View {
     /** glass_style rim or halo: no sheen and no fill, only the crisp rim (and, for halo, a lighter outer glow). */
     private boolean flat;
     private boolean halo;
+    /** config.xml liquid_glass: the white rim catches light like a lens. */
+    private final boolean liquid;
 
     public GlassView(Context context, AttributeSet attrs) {
         super(context, attrs);
         density = getResources().getDisplayMetrics().density;
+        liquid = getResources().getBoolean(R.bool.liquid_glass);
         radius = 20f * density;
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(1.5f * density);
@@ -58,6 +61,7 @@ public class GlassView extends View {
                     b = ((glowRgb & 0xFF) + 255 * 2) / 3;
             rim.setColor(0xE6000000 | (r << 16) | (g << 8) | b);
         }
+        liquidRim();
         invalidate();
     }
 
@@ -79,6 +83,18 @@ public class GlassView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         fill.setShader(new LinearGradient(0, 0, 0, h, 0x3DFFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP));
         specular.setShader(new LinearGradient(0, 0, 0, h * 0.45f, 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        liquidRim();
+    }
+
+    /** The white glass's rim as a lens: bright where light enters (upper left) and leaves (lower right). */
+    private void liquidRim() {
+        if (!liquid || glowRgb != 0xFFFFFF || getWidth() == 0) {
+            rim.setShader(null);
+            return;
+        }
+        rim.setShader(new LinearGradient(0, 0, getWidth(), getHeight(),
+                new int[]{0xFFFFFFFF, 0x59FFFFFF, 0x33FFFFFF, 0xCCFFFFFF},
+                new float[]{0f, 0.35f, 0.65f, 1f}, Shader.TileMode.CLAMP));
     }
 
     @Override

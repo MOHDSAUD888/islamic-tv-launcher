@@ -332,6 +332,14 @@
                 android:clipToPadding="false"
                 android:orientation="horizontal">
 
+                <!-- Opens the Live Satellite app (SatelliteActivity). -->
+                <TextView
+                    android:id="@+id/btnSatellite"
+                    style="@style/TopButton"
+                    android:text="Satellite"
+                    android:drawableStart="@drawable/ic_globe"
+                    android:nextFocusDown="@+id/grid" />
+
                 <TextView
                     android:id="@+id/btnInputs"
                     style="@style/TopButton"

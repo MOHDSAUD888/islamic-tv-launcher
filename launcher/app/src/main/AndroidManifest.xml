@@ -8,6 +8,8 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The Earth screensaver's live weather (Open-Meteo). Nothing else in the launcher goes online. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Needed since Android 10 to read the Wi-Fi network name for the network pill. Never requested at
          runtime: build-and-install grants it with pm grant, so lint's Android 12 "ask for COARSE with
@@ -106,6 +108,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Wi-Fi Advanced: the connection's details and the system's network screens, opened from the network pill. -->
+        <activity
+            android:name=".WifiActivity"
+            android:exported="false"
+            android:label="Wi-Fi Advanced"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen" />
+
+        <!-- The Live Satellite app with its Map Layers menu, opened from Home's Satellite pill. -->
+        <activity
+            android:name=".SatelliteActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:label="Live Satellite"
+            android:screenOrientation="landscape" />
+
         <activity
             android:name=".LauncherSettingsActivity"
             android:exported="false"
@@ -200,6 +220,32 @@
         <service
             android:name=".ClockDream"
             android:label="@string/dream_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- Earth screensaver: the live globe with the real day/night line and the weather on liquid glass.
+             `settings put secure screensaver_components com.gathin.tvhome/.EarthDream` over adb. -->
+        <service
+            android:name=".EarthDream"
+            android:label="Earth"
+            android:exported="true"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- Live satellite screensaver (Meteosat-IODC around India) with the five-day forecast on liquid glass.
+             `settings put secure screensaver_components com.gathin.tvhome/.SatelliteDream` over adb. -->
+        <service
+            android:name=".SatelliteDream"
+            android:label="Live Satellite"
             android:exported="true"
             android:permission="android.permission.BIND_DREAM_SERVICE">
             <intent-filter>
