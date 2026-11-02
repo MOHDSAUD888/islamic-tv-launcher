@@ -8,22 +8,29 @@ import android.view.View;
 import java.util.Random;
 
 /**
- * Wind animation over the satellite map, Zoom Earth style: short white streaks drifting with the 10 m wind
- * (Overlays' 5° grid from Open-Meteo, interpolated between the points). Each streak fades in, travels for a few
- * seconds and fades out somewhere else, so the screen never fills with lines. Lines only, drawn on the GPU.
+ * Wind animation over the satellite map, Zoom Earth style: white streaks flowing with the 10 m wind (Overlays' grid
+ * from Open-Meteo, interpolated between the points). Each streak keeps its last few positions and draws them as a
+ * tail that fades towards its end, so the flow reads at a glance; it fades in, travels for a few seconds and fades
+ * out somewhere else. Lines only, drawn on the GPU in one call per tail segment.
  */
 final class WindView extends View {
 
-    private static final int PARTICLES = 700;
+    private static final int PARTICLES = 1100;
+    /** Positions kept per streak: the tail's length in frames. */
+    private static final int TAIL = 18;
     /** Map pixels moved per frame for each km/h of wind. */
-    private static final float SPEED = 0.018f;
+    private static final float SPEED = 0.04f;
     private static final int LIFE = 150;
 
     private final Random random = new Random();
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float[] px = new float[PARTICLES], py = new float[PARTICLES];
+    private final Paint[] paints = new Paint[TAIL - 1];
+    /** Each streak's tail, newest first: x then y, TAIL points per streak. */
+    private final float[] tx = new float[PARTICLES * TAIL], ty = new float[PARTICLES * TAIL];
     private final int[] age = new int[PARTICLES], life = new int[PARTICLES];
-    private final float[] line = new float[4];
+    private final float[] strength = new float[PARTICLES];
+    /** Segment k of every tail, as line pairs for drawLines. */
+    private final float[][] segments = new float[TAIL - 1][PARTICLES * 4];
+    private final int[] counts = new int[TAIL - 1];
     /** u and v (east and north, km/h) on the grid, row by row from the north; null until the wind is known. */
     private float[] u, v;
     private int cols, rows;
@@ -34,8 +41,16 @@ final class WindView extends View {
 
     WindView(Context context) {
         super(context);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(1.6f * getResources().getDisplayMetrics().density);
+        float d = getResources().getDisplayMetrics().density;
+        for (int k = 0; k < paints.length; k++) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            // The head is thickest and brightest; the tail thins and fades.
+            float t = 1f - k / (float) paints.length;
+            p.setStrokeWidth((0.9f + 1.6f * t) * d);
+            p.setColor(Math.round(240 * (float) Math.pow(t, 1.5)) << 24 | 0xFFFFFF);
+            paints[k] = p;
+        }
     }
 
     /** The wind as {speed km/h, direction it blows from} per Overlays.windGrid() point. */
@@ -71,8 +86,11 @@ final class WindView extends View {
     }
 
     private void spawn(int i, boolean anyAge) {
-        px[i] = random.nextFloat() * Math.max(1, getWidth());
-        py[i] = random.nextFloat() * Math.max(1, getHeight());
+        float x = random.nextFloat() * Math.max(1, getWidth()), y = random.nextFloat() * Math.max(1, getHeight());
+        for (int k = 0; k < TAIL; k++) {
+            tx[i * TAIL + k] = x;
+            ty[i * TAIL + k] = y;
+        }
         life[i] = LIFE / 2 + random.nextInt(LIFE);
         age[i] = anyAge ? random.nextInt(life[i]) : 0;
     }
@@ -92,25 +110,39 @@ final class WindView extends View {
     protected void onDraw(Canvas canvas) {
         if (u == null || getWidth() == 0) return;
         float[] w = new float[2];
-        float trail = 9f;
+        int width = getWidth(), height = getHeight();
+        java.util.Arrays.fill(counts, 0);
         for (int i = 0; i < PARTICLES; i++) {
-            if (++age[i] > life[i] || px[i] < 0 || py[i] < 0 || px[i] > getWidth() || py[i] > getHeight()) {
+            int base = i * TAIL;
+            float x = tx[base], y = ty[base];
+            if (++age[i] > life[i] || x < 0 || y < 0 || x > width || y > height) {
                 spawn(i, false);
                 continue;
             }
-            sample(px[i], py[i], w);
-            float dx = w[0] * speed, dy = -w[1] * speed;
-            px[i] += dx;
-            py[i] += dy;
-            // Fade in over the first 20 frames and out over the last 30; stronger wind draws brighter.
-            float t = age[i] < 20 ? age[i] / 20f : life[i] - age[i] < 30 ? (life[i] - age[i]) / 30f : 1f;
-            float strength = Math.min(1f, (float) Math.hypot(w[0], w[1]) / 30f);
-            paint.setColor(Math.round(255 * t * (0.55f + 0.45f * strength)) << 24 | 0xFFFFFF);
-            line[0] = px[i];
-            line[1] = py[i];
-            line[2] = px[i] - dx * trail;
-            line[3] = py[i] - dy * trail;
-            canvas.drawLines(line, paint);
+            sample(x, y, w);
+            // The tail moves back one place and the head moves on with the wind.
+            System.arraycopy(tx, base, tx, base + 1, TAIL - 1);
+            System.arraycopy(ty, base, ty, base + 1, TAIL - 1);
+            tx[base] = x + w[0] * speed;
+            ty[base] = y - w[1] * speed;
+            strength[i] = Math.min(1f, (float) Math.hypot(w[0], w[1]) / 25f);
+            // Fade in over the first 15 frames and out over the last 25; calm air draws a dimmer, shorter tail.
+            float fade = age[i] < 15 ? age[i] / 15f : life[i] - age[i] < 25 ? (life[i] - age[i]) / 25f : 1f;
+            // Near-calm air would draw only dots; it is left out, as wind maps leave calm areas clear.
+            if (strength[i] < 0.12f) continue;
+            int segs = Math.max(2, Math.round((TAIL - 1) * fade * (0.4f + 0.6f * strength[i])));
+            for (int k = 0; k < segs; k++) {
+                float[] s = segments[k];
+                int n = counts[k];
+                s[n] = tx[base + k];
+                s[n + 1] = ty[base + k];
+                s[n + 2] = tx[base + k + 1];
+                s[n + 3] = ty[base + k + 1];
+                counts[k] = n + 4;
+            }
+        }
+        for (int k = 0; k < segments.length; k++) {
+            if (counts[k] > 0) canvas.drawLines(segments[k], 0, counts[k], paints[k]);
         }
         if (running) postInvalidateOnAnimation();
     }

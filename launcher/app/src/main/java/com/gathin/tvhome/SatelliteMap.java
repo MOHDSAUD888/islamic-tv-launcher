@@ -39,6 +39,8 @@ final class SatelliteMap {
     /** The area the assets in assets/satellite were made for; the map's area is cut out of them. */
     private static final double ASSET_LON0 = MapArea.LIMIT_LON0, ASSET_LON1 = MapArea.LIMIT_LON1,
             ASSET_LAT0 = MapArea.LIMIT_LAT0, ASSET_LAT1 = MapArea.LIMIT_LAT1;
+    /** Meteosat-IODC's pixel over India, seen from 45.5°E: about 4 to 5 km, in degrees. */
+    private static final double NATIVE_DEG = 0.042;
     /** Meteosat-IODC takes a picture every 15 minutes. */
     private static final long SLOT_MS = 15 * 60_000L;
 
@@ -195,7 +197,14 @@ final class SatelliteMap {
     }
 
     private boolean get(String layer, String time, String name, double west, double south, double east, double north) {
-        String url = String.format(Locale.US, WMS, fmt(west), fmt(south), fmt(east), fmt(north), width, height, layer)
+        // Zoomed in, ask for the satellite's own resolution: a larger picture is only the server's blocky enlargement.
+        // compose() enlarges it smoothly and sharpens the cloud edges instead.
+        int w = width, h = height;
+        if (area.zoom > 0) {
+            w = (int) Math.max(160, Math.min(width, Math.round((east - west) / NATIVE_DEG)));
+            h = Math.round(w * height / (float) width);
+        }
+        String url = String.format(Locale.US, WMS, fmt(west), fmt(south), fmt(east), fmt(north), w, h, layer)
                 + "&time=" + time;
         return download(url, new File(dir, name), layer);
     }
@@ -251,6 +260,14 @@ final class SatelliteMap {
         long utcMillis = slot;
         int[] sat = cached("nat" + slot);
         int[] ir = cached("ir" + slot);
+        // Zoomed in, the 3 km pixels are enlarged several times; an unsharp mask about one pixel wide brings the cloud
+        // edges back so they read crisp instead of soft.
+        float enlarge = (float) (area.lonSpan() / NATIVE_DEG / width);
+        if (enlarge < 0.9f) {
+            int r = Math.max(1, Math.round(0.6f / enlarge));
+            if (sat != null) sharpen(sat, r, 0.45f);
+            if (ir != null) sharpen(ir, r, 0.45f);
+        }
         double[] s = Earth.sunVector(utcMillis);
         double[] cosLon = new double[width], sinLon = new double[width];
         float[] edge = new float[width];
@@ -403,10 +420,13 @@ final class SatelliteMap {
         float glow = smooth(0.08f, 0.75f, lum);
         float nr = br * 0.07f + 3 + glow * 255, ng = bg * 0.09f + 6 + glow * 200, nb = bb * 0.14f + 16 + glow * 120;
         if (ir != 0) {
-            float cloud = smooth(0.42f, 0.86f, ((ir >> 8) & 0xFF) / 255f) * 0.85f * edge;
-            nr += (78 - nr) * cloud;
-            ng += (88 - ng) * cloud;
-            nb += (112 - nb) * cloud;
+            // Cold cloud tops are bright in the infrared: grey-white over the dark land, the high ones whitest.
+            float g = ((ir >> 8) & 0xFF) / 255f;
+            float cloud = smooth(0.36f, 0.80f, g) * 0.95f * edge;
+            float tone = 110 + 70 * smooth(0.6f, 0.95f, g);
+            nr += (tone - nr) * cloud;
+            ng += (tone + 8 - ng) * cloud;
+            nb += (tone + 26 - nb) * cloud;
         }
         // The shadow: day weight from the sun's height, with a smooth twilight.
         float day = smooth(-0.21f, 0.26f, cos);
@@ -549,6 +569,13 @@ final class SatelliteMap {
                     Bitmap tile = BitmapFactory.decodeFile(f.getPath(), o);
                     if (tile == null) continue;
                     if (whole == null) whole = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                    // Enlarged more than twice, go by halves: bilinear steps blend the satellite's pixels into
+                    // smooth cloud instead of the squares one big step leaves.
+                    while (tile.getWidth() * 2 < tw) {
+                        Bitmap step = Bitmap.createScaledBitmap(tile, tile.getWidth() * 2, tile.getHeight() * 2, true);
+                        tile.recycle();
+                        tile = step;
+                    }
                     new Canvas(whole).drawBitmap(tile, null, new Rect(col * tw, row * th, (col + 1) * tw, (row + 1) * th),
                             new Paint(Paint.FILTER_BITMAP_FLAG));
                     tile.recycle();
@@ -571,6 +598,46 @@ final class SatelliteMap {
         b.getPixels(px, 0, width, 0, 0, width, height);
         b.recycle();
         return px;
+    }
+
+    /** Unsharp mask in place: each channel pushed away from its box-blurred neighbourhood of radius r by amount. */
+    private void sharpen(int[] px, int r, float amount) {
+        int[] blur = new int[px.length], tmp = new int[px.length];
+        boxBlur(px, tmp, r, true);
+        boxBlur(tmp, blur, r, false);
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i], b = blur[i];
+            int rr = clamp(((c >> 16) & 0xFF) + amount * (((c >> 16) & 0xFF) - ((b >> 16) & 0xFF)));
+            int gg = clamp(((c >> 8) & 0xFF) + amount * (((c >> 8) & 0xFF) - ((b >> 8) & 0xFF)));
+            int bb = clamp((c & 0xFF) + amount * ((c & 0xFF) - (b & 0xFF)));
+            // Keep black (no data) black, so the hole checks and the night side still see it.
+            px[i] = c == 0 ? 0 : 0xFF000000 | rr << 16 | gg << 8 | bb;
+        }
+    }
+
+    private void boxBlur(int[] in, int[] out, int r, boolean horizontal) {
+        int len = horizontal ? width : height, lines = horizontal ? height : width, div = 2 * r + 1;
+        for (int line = 0; line < lines; line++) {
+            int sr = 0, sg = 0, sb = 0;
+            for (int k = -r; k <= r; k++) {
+                int c = in[at(line, Math.min(len - 1, Math.max(0, k)), horizontal)];
+                sr += (c >> 16) & 0xFF;
+                sg += (c >> 8) & 0xFF;
+                sb += c & 0xFF;
+            }
+            for (int k = 0; k < len; k++) {
+                out[at(line, k, horizontal)] = 0xFF000000 | (sr / div) << 16 | (sg / div) << 8 | (sb / div);
+                int add = in[at(line, Math.min(len - 1, k + r + 1), horizontal)];
+                int sub = in[at(line, Math.max(0, k - r), horizontal)];
+                sr += ((add >> 16) & 0xFF) - ((sub >> 16) & 0xFF);
+                sg += ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
+                sb += (add & 0xFF) - (sub & 0xFF);
+            }
+        }
+    }
+
+    private int at(int line, int k, boolean horizontal) {
+        return horizontal ? line * width + k : k * width + line;
     }
 
     private static float smooth(float e0, float e1, float x) {
