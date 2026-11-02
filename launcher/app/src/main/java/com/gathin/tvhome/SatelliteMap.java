@@ -60,6 +60,8 @@ final class SatelliteMap {
     private File dir;
     private final int width, height;
     private MapArea area;
+    /** Whether the pictures show rain (the Rain layer), read when each is composed. */
+    private volatile boolean rain;
     /** The satellite layers come as tiles x tiles screen-sized pictures: 2 for India, 1 zoomed in. */
     private int tiles;
 
@@ -124,9 +126,25 @@ final class SatelliteMap {
      * 2x2 grid of screen-sized tiles, twice the screen in all, since the server often leaves blocks black in one
      * large picture.
      */
+    void setRain(boolean on) {
+        rain = on;
+    }
+
+    /** Whether the Rain layer is on and this slot's picture has no rain yet (fetched before it was turned on). */
+    boolean wantsRain(long slot) {
+        return rain && !new File(dir, "wet" + slot + "_00.jpg").exists();
+    }
+
+    /** Fetches only the rain for a slot already here. True when it came. */
+    boolean fetchRain(long slot) {
+        return tiles("msg_iodc:h63", "wet" + slot, slot, false);
+    }
+
     boolean fetch(long slot) {
         if (!tiles("msg_iodc:rgb_naturalenhncd", "nat" + slot, slot, true)) return false;
         tiles("msg_iodc:ir108", "ir" + slot, slot, false);
+        // H SAF's rain rate for the same moment (H63: the infrared calibrated by microwave passes), for the Rain layer.
+        if (rain) tiles("msg_iodc:h63", "wet" + slot, slot, false);
         return true;
     }
 
@@ -136,7 +154,10 @@ final class SatelliteMap {
         if (files == null) return;
         for (File f : files) {
             boolean kept = false;
-            for (long slot : keep) kept |= f.getName().startsWith("nat" + slot) || f.getName().startsWith("ir" + slot);
+            for (long slot : keep) {
+                kept |= f.getName().startsWith("nat" + slot) || f.getName().startsWith("ir" + slot)
+                        || f.getName().startsWith("wet" + slot);
+            }
             //noinspection ResultOfMethodCallIgnored
             if (!kept) f.delete();
         }
@@ -162,7 +183,9 @@ final class SatelliteMap {
             }
         }
         int[] px = cached(name + ".new");
-        if (px == null || holes(px, daylightOnly ? Earth.sunVector(slot) : null) > 0.01f) {
+        // The rain is transparent where it is dry, so it has no holes to look for.
+        boolean dry = layer.endsWith("h63");
+        if (px == null || !dry && holes(px, daylightOnly ? Earth.sunVector(slot) : null) > 0.01f) {
             Log.w(TAG, layer + " at " + time + " has holes; trying an earlier slot");
             return false;
         }
@@ -200,12 +223,15 @@ final class SatelliteMap {
         // Zoomed in, ask for the satellite's own resolution: a larger picture is only the server's blocky enlargement.
         // compose() enlarges it smoothly and sharpens the cloud edges instead.
         int w = width, h = height;
-        if (area.zoom > 0) {
+        // Not the rain: enlarged smoothly, its bands run together into one blob; the server's own picture keeps them.
+        if (area.zoom > 0 && !layer.endsWith("h63")) {
             w = (int) Math.max(160, Math.min(width, Math.round((east - west) / NATIVE_DEG)));
             h = Math.round(w * height / (float) width);
         }
         String url = String.format(Locale.US, WMS, fmt(west), fmt(south), fmt(east), fmt(north), w, h, layer)
                 + "&time=" + time;
+        // The rain only comes as PNG, clear where it is dry; BitmapFactory reads it whatever the file is called.
+        if (layer.endsWith("h63")) url = url.replace("image/jpeg", "image/png") + "&transparent=true";
         return download(url, new File(dir, name), layer);
     }
 
@@ -260,6 +286,7 @@ final class SatelliteMap {
         long utcMillis = slot;
         int[] sat = cached("nat" + slot);
         int[] ir = cached("ir" + slot);
+        int[] wet = rain ? cached("wet" + slot) : null;
         // Zoomed in, the 3 km pixels are enlarged several times; an unsharp mask about one pixel wide brings the cloud
         // edges back so they read crisp instead of soft.
         float enlarge = (float) (area.lonSpan() / NATIVE_DEG / width);
@@ -280,6 +307,7 @@ final class SatelliteMap {
             sinLon[x] = Math.sin(lon);
         }
         int[] px = new int[width * height];
+        boolean showRain = wet != null;
         for (int y = 0; y < height; y++) {
             double lat = Math.toRadians(area.lat1 - area.latSpan() * (y + 0.5) / height);
             double cl = Math.cos(lat), sl = Math.sin(lat);
@@ -287,6 +315,7 @@ final class SatelliteMap {
                 int i = y * width + x;
                 float cos = (float) (cl * cosLon[x] * s[0] + cl * sinLon[x] * s[1] + sl * s[2]);
                 px[i] = pixel(cos, base[i], lights[i], sat != null ? sat[i] : 0, ir != null ? ir[i] : 0, edge[x]);
+                if (showRain) px[i] = rain(px[i], wet[i], edge[x]);
             }
         }
         Bitmap frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -694,6 +723,41 @@ final class SatelliteMap {
 
     private int at(int line, int k, boolean horizontal) {
         return horizontal ? line * width + k : k * width + line;
+    }
+
+    /**
+     * The radar palette, light rain to the heaviest: pale blue, blue, purple, magenta, red, orange, yellow; the alpha
+     * is how strongly each covers the map.
+     */
+    private static final int[] RADAR = {0x7063A9FF, 0xB02D63F0, 0xC28C3CDC, 0xD2DC2896, 0xDCF03232, 0xE6FF8C00, 0xF0FFE600};
+
+    /**
+     * Rain over one map pixel from H63's picture of the same moment, so the rain bands turn with a storm's clouds
+     * through the loop. H63 draws the rate pale yellow (light) through green and blue to navy (50 mm/h and more): its
+     * darkness is the rate, which is recoloured to the radar palette.
+     */
+    private static int rain(int px, int wet, float edge) {
+        int wa = wet >>> 24;
+        if (wa < 40 || edge <= 0f) return px;
+        float lum = 0.3f * ((wet >> 16) & 0xFF) + 0.59f * ((wet >> 8) & 0xFF) + 0.11f * (wet & 0xFF);
+        // H63's palest step is drizzle under 1 mm/h over wide areas: left out, as a radar map leaves it, so the
+        // bands stand apart.
+        if (lum >= 246f) return px;
+        // Raised to a power, so the wide moderate rain stays blue and only the cores turn red and yellow.
+        float k = (float) Math.pow(Math.max(0f, Math.min(1f, (248f - lum) / 200f)), 1.3);
+        float f = k * (RADAR.length - 1);
+        int i = Math.min(RADAR.length - 2, (int) f);
+        float t = f - i;
+        int a = RADAR[i], b = RADAR[i + 1];
+        // The edge of the rain fades in over a short step rather than ending on a hard line.
+        float alpha = (((a >>> 24) + ((b >>> 24) - (a >>> 24)) * t) / 255f) * (wa / 255f) * edge;
+        int out = 0xFF000000;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            float c = ((a >> shift) & 0xFF) + (((b >> shift) & 0xFF) - ((a >> shift) & 0xFF)) * t;
+            float m = (px >> shift) & 0xFF;
+            out |= clamp(m + (c - m) * alpha) << shift;
+        }
+        return out;
     }
 
     private static float smooth(float e0, float e1, float x) {

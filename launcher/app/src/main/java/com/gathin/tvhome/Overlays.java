@@ -26,9 +26,9 @@ import java.util.Locale;
 
 /**
  * The satellite map's data layers, Zoom Earth style, drawn into one transparent picture over the animated frames:
- * rain (NASA GPM IMERG, recoloured blue to purple), active fires (Meteosat-IODC, live), heat spots (NASA VIIRS,
+ * active fires (Meteosat-IODC, live), heat spots (NASA VIIRS,
  * daily), a coordinate grid and the temperature at each named city (Open-Meteo). Also fetches the wind field the
- * WindView animates. Every download is cached with its time, refreshed only when due. fetch() blocks.
+ * WindView animates. The rain is drawn into each satellite picture instead (SatelliteMap), from its infrared. Every download is cached with its time, refreshed only when due. fetch() blocks.
  */
 final class Overlays {
 
@@ -87,9 +87,6 @@ final class Overlays {
     boolean fetch(double[][] coords) {
         String box = bbox();
         boolean any = false;
-        if (layers.on(SatLayers.RADAR) && due("rain.png", 30)) {
-            any |= get(GIBS + box + "&LAYERS=IMERG_Precipitation_Rate&WIDTH=" + width + "&HEIGHT=" + height, "rain.png");
-        }
         if (layers.on(SatLayers.FIRES) && due("fires.png", 15)) {
             any |= get(EUMETSAT + box + "&layers=msg_iodc:fire&width=" + width + "&height=" + height, "fires.png");
         }
@@ -109,7 +106,6 @@ final class Overlays {
         Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
         if (layers.on(SatLayers.GRID)) grid(c);
-        if (layers.on(SatLayers.RADAR)) rain(c);
         // Heat spots are drawn where VIIRS is fairly sure; Meteosat's live fire product only where it is confident,
         // as its 3 km pixels also flag sunlit rock and snow edges at a low probability.
         if (layers.on(SatLayers.HEAT)) layer(c, "heat.png", 0xFFFF5A3C, 1.0f, 110, 5, false);
@@ -143,58 +139,6 @@ final class Overlays {
 
     private static String deg(double v) {
         return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.US, "%.1f", v);
-    }
-
-    /**
-     * IMERG's palette (green light rain, yellow, red heavy, cyan snow) recoloured to a radar look: blue light rain
-     * through violet to magenta, snow pale blue-white, with the faintest drizzle left out so the map stays clean.
-     */
-    private void rain(Canvas c) {
-        Bitmap src = decode("rain.png");
-        if (src == null) return;
-        int w = src.getWidth(), h = src.getHeight();
-        int[] px = new int[w * h];
-        src.getPixels(px, 0, w, 0, 0, w, h);
-        src.recycle();
-        for (int i = 0; i < px.length; i++) {
-            int p = px[i];
-            int a = p >>> 24;
-            if (a < 40) {
-                px[i] = 0;
-                continue;
-            }
-            int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-            if (b > r && b > 120 && g > 120) {
-                // Snow (cyan in IMERG's palette).
-                px[i] = 0xB0E6F0FF;
-                continue;
-            }
-            // Green (0,134,58) light → yellow (255,255,0) → red (255,0,0) heavy.
-            float t = Math.min(1f, Math.max(0f, (r + (255 - g)) / 510f));
-            if (t < 0.28f) {
-                px[i] = 0;
-                continue;
-            }
-            px[i] = radar((t - 0.28f) / 0.72f);
-        }
-        Bitmap recoloured = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
-        c.drawBitmap(recoloured, null, new Rect(0, 0, width, height), new Paint(Paint.FILTER_BITMAP_FLAG));
-        recoloured.recycle();
-    }
-
-    /** The radar palette: light rain pale blue, then blue, purple, magenta, red, orange and yellow for the heaviest. */
-    private static final int[] RADAR = {0x9663A9FF, 0xB02D63F0, 0xC28C3CDC, 0xD2DC2896, 0xDCF03232, 0xE6FF8C00, 0xF0FFE600};
-
-    private static int radar(float k) {
-        float f = Math.max(0, Math.min(1, k)) * (RADAR.length - 1);
-        int i = Math.min(RADAR.length - 2, (int) f);
-        float t = f - i;
-        int a = RADAR[i], b = RADAR[i + 1], out = 0;
-        for (int shift = 0; shift <= 24; shift += 8) {
-            int ca = (a >>> shift) & 0xFF, cb = (b >>> shift) & 0xFF;
-            out |= Math.round(ca + (cb - ca) * t) << shift;
-        }
-        return out;
     }
 
     /**

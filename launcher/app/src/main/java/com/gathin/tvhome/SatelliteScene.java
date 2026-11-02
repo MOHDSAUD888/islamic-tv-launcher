@@ -204,6 +204,7 @@ final class SatelliteScene {
             }
             // What is cached first, so the loop starts at once; then the newest pictures.
             Cities.load(ctx);
+            map.setRain(layers.on(SatLayers.RADAR));
             storms = Cyclones.cached(ctx, now);
             stormKey = key(storms);
             showOverlays(gen);
@@ -414,6 +415,7 @@ final class SatelliteScene {
             for (long slot : want) {
                 if (Thread.currentThread().isInterrupted() || gen != generation) return;
                 if (!map.have(slot) && map.fetch(slot)) composeFrame(slot, want[0], gen);
+                else if (map.have(slot) && map.wantsRain(slot) && map.fetchRain(slot)) composeFrame(slot, want[0], gen);
             }
             map.prune(want);
             handler.post(() -> frames.headMap(want[want.length - 1]).clear());
@@ -655,6 +657,18 @@ final class SatelliteScene {
         if (worker == null) return;
         worker.execute(() -> {
             int gen = appliedGen;
+            if (SatLayers.RADAR.equals(key)) {
+                // The rain is in the pictures themselves: compose them again, newest first.
+                map.setRain(layers.on(SatLayers.RADAR));
+                long[] want = SatelliteMap.wanted(System.currentTimeMillis());
+                for (long slot : want) {
+                    if (gen != generation) return;
+                    if (!map.have(slot)) continue;
+                    if (map.wantsRain(slot)) map.fetchRain(slot);
+                    composeFrame(slot, want[0], gen);
+                }
+                return;
+            }
             overlays.fetch(Cities.coords(Cities.visible(map.area())));
             showOverlays(gen);
         });
