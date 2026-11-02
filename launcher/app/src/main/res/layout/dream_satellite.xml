@@ -243,6 +243,120 @@
             android:orientation="vertical" />
     </com.gathin.tvhome.GlassPanel>
 
+    <!-- Move & Zoom (SatelliteScene): a popup over its round button with the joystick and the zoom buttons. -->
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/satMovePanel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="80dp"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="9dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="@string/font_medium"
+                android:letterSpacing="0.12"
+                android:text="MOVE &amp; ZOOM"
+                android:textColor="#99FFFFFF"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/satZoomLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@string/font_medium"
+                android:textColor="#FFFFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/satZoomHome"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:focusable="true"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center"
+                android:text="India"
+                android:textColor="#FFFFFFFF"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/satZoomOut"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:focusable="true"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="−"
+                android:textColor="#FFFFFFFF"
+                android:textSize="22sp" />
+
+            <com.gathin.tvhome.JoystickView
+                android:id="@+id/satPad"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp" />
+
+            <TextView
+                android:id="@+id/satZoomIn"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:focusable="true"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="+"
+                android:textColor="#FFFFFFFF"
+                android:textSize="22sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/satPadHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:fontFamily="@string/font_regular"
+            android:textColor="#B3FFFFFF"
+            android:textSize="9sp" />
+    </com.gathin.tvhome.GlassPanel>
+
+    <!-- The round Move & Zoom button, beside the Map Layers one. -->
+    <ImageView
+        android:id="@+id/satMoveBtn"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="74dp"
+        android:layout_marginBottom="28dp"
+        android:contentDescription="Move and zoom"
+        android:focusable="true"
+        android:padding="11dp"
+        android:src="@drawable/ic_move" />
+
     <!-- The small round Map Layers button: OK opens the popup above it. -->
     <ImageView
         android:id="@+id/satLayersBtn"

@@ -9,8 +9,9 @@ import android.view.View;
 
 /**
  * Screensaver: the Live Satellite view (SatelliteScene), Zoom Earth style. Interactive: the arrows move between the
- * round Map Layers button and its popup, OK opens the popup or switches a layer, Back closes the popup and then the
- * screensaver, and OK pressed twice quickly goes straight to Home.
+ * round buttons and their popups (Map Layers; Move & Zoom with the joystick), OK opens a popup, switches a layer,
+ * zooms or takes the joystick, Back lets go or closes the popup and then the screensaver, and OK pressed twice
+ * quickly goes straight to Home.
  */
 public class SatelliteDream extends DreamService {
 
@@ -76,8 +77,8 @@ public class SatelliteDream extends DreamService {
             return true;
         }
         // Back closes the popup first; with it closed, DreamService's own Back ends the screensaver.
-        if (key == KeyEvent.KEYCODE_BACK && scene != null && scene.isMenuOpen()) {
-            if (event.getAction() == KeyEvent.ACTION_UP) scene.closeMenu();
+        if (key == KeyEvent.KEYCODE_BACK && scene != null && scene.wantsBack()) {
+            if (event.getAction() == KeyEvent.ACTION_UP) scene.handleBack();
             return true;
         }
         return super.dispatchKeyEvent(event);

@@ -27,6 +27,9 @@ final class WindView extends View {
     /** u and v (east and north, km/h) on the grid, row by row from the north; null until the wind is known. */
     private float[] u, v;
     private int cols, rows;
+    /** The area the wind is for; the streaks move faster as the map zooms in, as the ground does. */
+    private MapArea area;
+    private float speed = SPEED;
     private boolean running;
 
     WindView(Context context) {
@@ -36,8 +39,8 @@ final class WindView extends View {
     }
 
     /** The wind as {speed km/h, direction it blows from} per Overlays.windGrid() point. */
-    void setWind(double[][] wind) {
-        int c = (int) Math.round((SatelliteMap.LON1 - SatelliteMap.LON0) / Overlays.WIND_STEP) + 1;
+    void setWind(double[][] wind, MapArea a) {
+        int c = Overlays.WIND_COLS;
         int r = wind.length / c;
         // sample() reads a 2x2 cell; a short answer (a cached one from another grid, or fewer places) has none.
         if (r < 2) return;
@@ -51,6 +54,8 @@ final class WindView extends View {
         }
         cols = c;
         rows = r;
+        area = a;
+        speed = SPEED * (float) Math.sqrt(MapArea.SPANS[0] / a.lonSpan());
         u = nu;
         v = nv;
         for (int i = 0; i < PARTICLES; i++) spawn(i, true);
@@ -75,8 +80,7 @@ final class WindView extends View {
     /** The wind at a screen point, bilinear between the grid points, as {u, v} km/h. */
     private void sample(float x, float y, float[] out) {
         float gx = x / getWidth() * (cols - 1);
-        float lat = (float) (SatelliteMap.LAT1 - (SatelliteMap.LAT1 - SatelliteMap.LAT0) * y / getHeight());
-        float gy = (float) ((SatelliteMap.LAT1 - lat) / Overlays.WIND_STEP);
+        float gy = (float) (area.latSpan() * y / getHeight() / Overlays.windStep(area));
         int x0 = Math.max(0, Math.min(cols - 2, (int) gx)), y0 = Math.max(0, Math.min(rows - 2, (int) gy));
         float fx = Math.max(0, Math.min(1, gx - x0)), fy = Math.max(0, Math.min(1, gy - y0));
         int a = y0 * cols + x0, b = a + 1, c = a + cols, d = c + 1;
@@ -95,7 +99,7 @@ final class WindView extends View {
                 continue;
             }
             sample(px[i], py[i], w);
-            float dx = w[0] * SPEED, dy = -w[1] * SPEED;
+            float dx = w[0] * speed, dy = -w[1] * speed;
             px[i] += dx;
             py[i] += dy;
             // Fade in over the first 20 frames and out over the last 30; stronger wind draws brighter.

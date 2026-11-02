@@ -56,7 +56,10 @@ final class SatelliteScene {
     private final SatLayers layers;
     private final ImageView back, front, overlayView;
     private final WindView windView;
-    private final View holder, liveDot, layersBtn;
+    private final View holder, liveDot, layersBtn, moveBtn;
+    private final GlassPanel movePanel;
+    private final JoystickView pad;
+    private final TextView zoomLabel, padHint;
     private final FrameLayout stormLayer;
     private final GlassPanel clockCard, forecastCard, liveCard, menuCard;
     private final TextView nowTemp, nowText, time, liveLabel;
@@ -68,11 +71,22 @@ final class SatelliteScene {
     private List<Cyclones.Storm> storms = new ArrayList<>();
     private String stormKey = "";
     private int position = -1;
+    /** Bumped on every area change (main thread); work for an older area is dropped. */
+    private volatile int generation;
+    /** The newest area chosen, and the generation the worker last applied with it (worker thread). */
+    private volatile MapArea committed;
+    private int appliedGen;
+    /** The area the owner chose and the area the frames on screen show (they differ until the new frames come). */
+    private MapArea target, shown;
+    /** Waiting for the first frame of a new area: the old picture stays, stretched to preview the new area. */
+    private boolean awaitingFirst;
+    /** The new area's layers, held until its first frame shows. */
+    private Runnable pendingOverlay;
+    private final Runnable commitArea = this::commitArea;
     private final int width, height;
     private final double lat, lon;
     private final String city;
     private boolean running;
-    private ValueAnimator drift;
     private ObjectAnimator pulse;
     private final List<ObjectAnimator> spins = new ArrayList<>();
     private final SimpleDateFormat clock = new SimpleDateFormat("d MMM  h:mm a", Locale.US);
@@ -102,6 +116,11 @@ final class SatelliteScene {
         menuCard = root.findViewById(R.id.satMenu);
         menuRows = root.findViewById(R.id.satMenuRows);
         layersBtn = root.findViewById(R.id.satLayersBtn);
+        moveBtn = root.findViewById(R.id.satMoveBtn);
+        movePanel = root.findViewById(R.id.satMovePanel);
+        pad = root.findViewById(R.id.satPad);
+        zoomLabel = root.findViewById(R.id.satZoomLabel);
+        padHint = root.findViewById(R.id.satPadHint);
         liveDot = root.findViewById(R.id.satLiveDot);
         liveLabel = root.findViewById(R.id.satLiveLabel);
         nowTemp = root.findViewById(R.id.satNowTemp);
@@ -116,17 +135,30 @@ final class SatelliteScene {
         lon = parse(ctx.getString(R.string.longitude), 80.95);
         city = ctx.getString(R.string.weather_city);
         ((TextView) root.findViewById(R.id.satPlace)).setText(city);
-        map = new SatelliteMap(ctx, width, height);
-        overlays = new Overlays(ctx, width, height);
+        target = shown = MapArea.saved(ctx);
+        map = new SatelliteMap(ctx, width, height, target);
+        overlays = new Overlays(ctx, width, height, target);
         layers = new SatLayers(ctx);
         windView = new WindView(ctx);
         ((FrameLayout) root.findViewById(R.id.satWind)).addView(windView,
                 new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         buildMenu();
-        layersBtn.setBackground(circleBackground(ctx.getResources().getDisplayMetrics().density));
+        float d = ctx.getResources().getDisplayMetrics().density;
+        for (View b : new View[]{layersBtn, moveBtn, root.findViewById(R.id.satZoomIn), root.findViewById(R.id.satZoomOut),
+                root.findViewById(R.id.satZoomHome)}) {
+            b.setBackground(circleBackground(d));
+            b.setOnFocusChangeListener((v, focused) ->
+                    v.animate().scaleX(focused ? 1.12f : 1f).scaleY(focused ? 1.12f : 1f).setDuration(150).start());
+        }
         layersBtn.setOnClickListener(v -> toggleMenu());
-        layersBtn.setOnFocusChangeListener((v, focused) ->
-                v.animate().scaleX(focused ? 1.12f : 1f).scaleY(focused ? 1.12f : 1f).setDuration(150).start());
+        moveBtn.setOnClickListener(v -> toggleMove());
+        root.findViewById(R.id.satZoomIn).setOnClickListener(v -> changeArea(target.zoomed(1)));
+        root.findViewById(R.id.satZoomOut).setOnClickListener(v -> changeArea(target.zoomed(-1)));
+        root.findViewById(R.id.satZoomHome).setOnClickListener(v -> changeArea(MapArea.home()));
+        pad.setListener((dx, dy) -> changeArea(target.panned(dx, dy)));
+        pad.setOnClickListener(v -> showPadHint());
+        showPadHint();
+        zoomLabel.setText(target.label());
         time.setText("Satellite  ·  loading pictures…");
         Weather.Now cached = Weather.cached(ctx);
         if (cached != null) showWeather(cached);
@@ -144,6 +176,7 @@ final class SatelliteScene {
         ExecutorService previous = retired;
         retired = null;
         worker.execute(() -> {
+            int gen = appliedGen;
             // Back in the app soon after leaving it: a download of the last run may still be going (it does not
             // stop on interrupt). Let it end first, so two threads never share the map, the layers or the storms.
             if (previous != null) {
@@ -156,19 +189,137 @@ final class SatelliteScene {
             // What is cached first, so the loop starts at once; then the newest pictures.
             storms = Cyclones.cached(ctx, now);
             stormKey = key(storms);
-            showOverlays();
+            showOverlays(gen);
             long[] want = SatelliteMap.wanted(now);
-            for (int i = want.length - 1; i >= 0; i--) if (map.have(want[i])) composeFrame(want[i], want[0]);
+            for (int i = want.length - 1; i >= 0; i--) if (map.have(want[i])) composeFrame(want[i], want[0], gen);
         });
         handler.post(syncTick);
         handler.post(step);
         startMotion();
+        // Left while a move was waiting to be drawn: draw it now.
+        if (!target.equals(shown)) handler.post(commitArea);
         if (interactive) layersBtn.requestFocus();
+    }
+
+    // ---- zoom and move ----
+
+    /**
+     * Shows another area: at once the picture on screen is stretched and moved to preview it, and shortly after (so a
+     * run of presses makes one change) the new area's pictures are fetched and drawn. The choice is kept.
+     */
+    private void changeArea(MapArea next) {
+        if (next.equals(target)) return;
+        target = next;
+        next.save(ctx);
+        zoomLabel.setText(next.label());
+        float s = (float) (shown.lonSpan() / next.lonSpan());
+        holder.setPivotX(0);
+        holder.setPivotY(0);
+        holder.animate().scaleX(s).scaleY(s).translationX(-shown.x(next.lon0, width) * s)
+                .translationY(-shown.y(next.lat1, height) * s).setDuration(250).start();
+        handler.removeCallbacks(commitArea);
+        handler.postDelayed(commitArea, 800);
+    }
+
+    private void commitArea() {
+        if (worker == null) return;
+        committed = target;
+        generation++;
+        awaitingFirst = true;
+        pendingOverlay = null;
+        frames.clear();
+        position = -1;
+        long now = System.currentTimeMillis();
+        worker.execute(() -> {
+            // Always the newest choice: an earlier commit still queued must not leave the map on an old area while
+            // the generation already belongs to a newer one.
+            int gen = generation;
+            MapArea a = committed;
+            appliedGen = gen;
+            if (!a.equals(map.area())) {
+                map.setArea(a);
+                overlays.setArea(a);
+            }
+            showOverlays(gen);
+            long[] want = SatelliteMap.wanted(now);
+            for (int i = want.length - 1; i >= 0; i--) {
+                if (gen == generation && map.have(want[i])) composeFrame(want[i], want[0], gen);
+            }
+        });
+        handler.removeCallbacks(syncTick);
+        handler.post(syncTick);
+    }
+
+    /** The first picture of a new area: the preview stretch ends and the loop starts again from it. */
+    private void showFirst(MapArea a, long slot, Bitmap picture) {
+        awaitingFirst = false;
+        shown = a;
+        holder.animate().cancel();
+        holder.setScaleX(1f);
+        holder.setScaleY(1f);
+        holder.setTranslationX(0f);
+        holder.setTranslationY(0f);
+        front.animate().cancel();
+        back.setImageDrawable(null);
+        front.setAlpha(1f);
+        front.setImageBitmap(picture);
+        position = frames.headMap(slot).size();
+        if (pendingOverlay != null) {
+            pendingOverlay.run();
+            pendingOverlay = null;
+        } else {
+            overlayView.setImageDrawable(null);
+            showStorms(new ArrayList<>(), new float[0][]);
+            windView.stop();
+            windView.setVisibility(View.GONE);
+        }
+        handler.removeCallbacks(step);
+        handler.postDelayed(step, HOLD_MS);
+    }
+
+    private void toggleMove() {
+        if (closeMove()) return;
+        closeMenu();
+        movePanel.setVisibility(View.VISIBLE);
+        movePanel.setAlpha(0f);
+        movePanel.setTranslationY(12 * ctx.getResources().getDisplayMetrics().density);
+        movePanel.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        pad.requestFocus();
+    }
+
+    private boolean closeMove() {
+        if (movePanel.getVisibility() != View.VISIBLE) return false;
+        pad.release();
+        showPadHint();
+        movePanel.animate().cancel();
+        movePanel.setVisibility(View.GONE);
+        moveBtn.requestFocus();
+        return true;
+    }
+
+    private void showPadHint() {
+        padHint.setText(pad.isEngaged() ? "Arrows move the map  ·  OK to stop" : "OK on the joystick, then arrows");
+    }
+
+    /** Whether Back has something to close here (a held joystick or a popup) before it leaves. */
+    boolean wantsBack() {
+        return pad.isEngaged() || isMenuOpen() || movePanel.getVisibility() == View.VISIBLE;
+    }
+
+    /** Back: lets go of the joystick, else closes a popup. False when there was nothing to close. */
+    boolean handleBack() {
+        if (pad.isEngaged()) {
+            pad.release();
+            showPadHint();
+            return true;
+        }
+        return closeMenu() || closeMove();
     }
 
     /** The layers button: opens the Map Layers popup above it, or closes it. */
     private void toggleMenu() {
         if (closeMenu()) return;
+        closeMove();
         menuCard.setVisibility(View.VISIBLE);
         menuCard.setAlpha(0f);
         menuCard.setTranslationY(12 * ctx.getResources().getDisplayMetrics().density);
@@ -210,7 +361,7 @@ final class SatelliteScene {
         // A dissolve still running would post the next step when it ends; after a quick restart that made two
         // loops at once. Cancelling skips its end action.
         front.animate().cancel();
-        if (drift != null) drift.cancel();
+        holder.animate().cancel();
         if (pulse != null) pulse.cancel();
         for (ObjectAnimator a : spins) a.cancel();
         windView.stop();
@@ -227,21 +378,24 @@ final class SatelliteScene {
     private void sync() {
         if (worker == null) return;
         worker.execute(() -> {
+            int gen = appliedGen;
             long now = System.currentTimeMillis();
-            // The data layers first: they are small and quick, and show while the pictures come in.
-            boolean redraw = overlays.fetch(SatelliteMap.COORDS);
-            List<Cyclones.Storm> fresh = Cyclones.fetch(ctx, SatelliteMap.LON0, SatelliteMap.LON1,
-                    SatelliteMap.LAT0, SatelliteMap.LAT1);
+            long[] want = SatelliteMap.wanted(now);
+            // The newest picture first, so a new area shows soon; then the layers, which show while the rest comes in.
+            if (!map.have(want[0]) && map.fetch(want[0])) composeFrame(want[0], want[0], gen);
+            if (gen != generation) return;
+            boolean redraw = overlays.fetch(Cities.coords(Cities.visible(map.area())));
+            List<Cyclones.Storm> fresh = Cyclones.fetch(ctx, MapArea.LIMIT_LON0, MapArea.LIMIT_LON1,
+                    MapArea.LIMIT_LAT0, MapArea.LIMIT_LAT1);
             if (fresh != null && !key(fresh).equals(stormKey)) {
                 storms = fresh;
                 stormKey = key(fresh);
                 redraw = true;
             }
-            if (redraw) showOverlays();
-            long[] want = SatelliteMap.wanted(now);
+            if (redraw) showOverlays(gen);
             for (long slot : want) {
-                if (Thread.currentThread().isInterrupted()) return;
-                if (!map.have(slot) && map.fetch(slot)) composeFrame(slot, want[0]);
+                if (Thread.currentThread().isInterrupted() || gen != generation) return;
+                if (!map.have(slot) && map.fetch(slot)) composeFrame(slot, want[0], gen);
             }
             map.prune(want);
             handler.post(() -> frames.headMap(want[want.length - 1]).clear());
@@ -253,34 +407,44 @@ final class SatelliteScene {
     }
 
     /** Draws the layers that are on into the overlay picture and updates the wind and storm symbols (worker). */
-    private void showOverlays() {
+    private void showOverlays(int gen) {
+        if (gen != generation) return;
+        MapArea area = map.area();
         Bitmap picture;
         try {
-            picture = overlays.draw(SatelliteMap.CITIES, SatelliteMap.COORDS);
+            picture = overlays.draw(Cities.visible(area));
             if (layers.on(SatLayers.STORMS)) map.drawStorms(new Canvas(picture), storms);
         } catch (Exception | OutOfMemoryError e) {
             return;
         }
         boolean windOn = layers.on(SatLayers.WIND), stormsOn = layers.on(SatLayers.STORMS);
         double[][] wind = windOn ? overlays.wind() : null;
-        List<Cyclones.Storm> shown = stormsOn ? storms : new ArrayList<>();
+        List<Cyclones.Storm> list = stormsOn ? storms : new ArrayList<>();
+        float[][] at = new float[list.size()][];
+        for (int i = 0; i < at.length; i++) at[i] = map.position(list.get(i).lat, list.get(i).lon);
         handler.post(() -> {
-            if (!running) return;
-            overlayView.setImageBitmap(picture);
-            if (wind != null) {
-                windView.setVisibility(View.VISIBLE);
-                windView.setWind(wind);
-                windView.start();
-            } else {
-                windView.stop();
-                windView.setVisibility(View.GONE);
-            }
-            showStorms(shown);
+            if (!running || gen != generation) return;
+            Runnable apply = () -> {
+                overlayView.setImageBitmap(picture);
+                if (wind != null) {
+                    windView.setVisibility(View.VISIBLE);
+                    windView.setWind(wind, area);
+                    windView.start();
+                } else {
+                    windView.stop();
+                    windView.setVisibility(View.GONE);
+                }
+                showStorms(list, at);
+            };
+            if (awaitingFirst) pendingOverlay = apply;
+            else apply.run();
         });
     }
 
     /** Composes one slot's picture (on the worker) and adds it to the loop; the newest also feeds the glass. */
-    private void composeFrame(long slot, long newest) {
+    private void composeFrame(long slot, long newest, int gen) {
+        if (gen != generation) return;
+        MapArea area = map.area();
         Bitmap full;
         try {
             full = map.compose(slot, lat, lon, city);
@@ -294,11 +458,14 @@ final class SatelliteScene {
         full.recycle();
         if (small == null) return;
         handler.post(() -> {
-            if (!running) return;
+            if (!running || gen != generation) return;
             frames.put(slot, small);
             if (blur != null) {
-                for (GlassPanel p : new GlassPanel[]{clockCard, forecastCard, liveCard, menuCard}) p.setBackdrop(blur, width, height);
+                for (GlassPanel p : new GlassPanel[]{clockCard, forecastCard, liveCard, menuCard, movePanel}) {
+                    p.setBackdrop(blur, width, height);
+                }
             }
+                if (awaitingFirst) showFirst(area, slot, small);
         });
     }
 
@@ -328,14 +495,15 @@ final class SatelliteScene {
     }
 
     /** A turning symbol over each storm, in its alert colour; anticlockwise, as storms north of the equator turn. */
-    private void showStorms(List<Cyclones.Storm> list) {
+    private void showStorms(List<Cyclones.Storm> list, float[][] positions) {
         for (ObjectAnimator a : spins) a.cancel();
         spins.clear();
         stormLayer.removeAllViews();
         float d = ctx.getResources().getDisplayMetrics().density;
         int size = Math.round(36 * d);
-        for (Cyclones.Storm st : list) {
-            float[] at = map.position(st.lat, st.lon);
+        for (int i = 0; i < list.size(); i++) {
+            Cyclones.Storm st = list.get(i);
+            float[] at = positions[i];
             ImageView v = new ImageView(ctx);
             v.setImageDrawable(new CycloneIcon(SatelliteMap.alertColor(st.alert)));
             stormLayer.addView(v, new FrameLayout.LayoutParams(size, size));
@@ -357,22 +525,8 @@ final class SatelliteScene {
         return k.toString();
     }
 
-    /** A slow zoom towards the home city and back, and the LIVE dot's pulse. */
+    /** The LIVE dot's pulse. */
     private void startMotion() {
-        float px = (float) ((lon - SatelliteMap.LON0) / (SatelliteMap.LON1 - SatelliteMap.LON0)) * width;
-        float py = (float) ((SatelliteMap.LAT1 - lat) / (SatelliteMap.LAT1 - SatelliteMap.LAT0)) * height;
-        holder.setPivotX(px);
-        holder.setPivotY(py);
-        drift = ValueAnimator.ofFloat(1f, 1.05f);
-        drift.setDuration(5 * 60_000L);
-        drift.setRepeatMode(ValueAnimator.REVERSE);
-        drift.setRepeatCount(ValueAnimator.INFINITE);
-        drift.addUpdateListener(a -> {
-            float s = (float) a.getAnimatedValue();
-            holder.setScaleX(s);
-            holder.setScaleY(s);
-        });
-        drift.start();
         pulse = ObjectAnimator.ofFloat(liveDot, View.ALPHA, 1f, 0.25f);
         pulse.setDuration(1100);
         pulse.setRepeatMode(ValueAnimator.REVERSE);
@@ -459,8 +613,9 @@ final class SatelliteScene {
         }
         if (worker == null) return;
         worker.execute(() -> {
-            overlays.fetch(SatelliteMap.COORDS);
-            showOverlays();
+            int gen = appliedGen;
+            overlays.fetch(Cities.coords(Cities.visible(map.area())));
+            showOverlays(gen);
         });
     }
 

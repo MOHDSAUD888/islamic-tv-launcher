@@ -29,52 +29,66 @@ import java.util.TimeZone;
  * GIBS); Meteosat-IODC's real-colour picture by day and its 10.8 µm infrared clouds by night (EUMETSAT public
  * WMS, every 15 minutes, fetched at twice the screen size for a sharper picture); a soft day/night shadow from the
  * real sun with a wide twilight; India's Survey of India border, its states and the neighbours from Natural
- * Earth's India view (assets/satellite/borders.png, made on the PC); then city names and the home marker.
- * The downloads are cached, so the last picture still shows offline. fetch() and compose() block.
+ * Earth's India view (assets/satellite/borders.bin, vector lines made on the PC, sharp at every zoom); then city
+ * names (more as the map zooms in) and the home marker. Zoomed in, the base maps come from GIBS at 500 m for the
+ * area on screen, so the land gets sharper the closer it is. The map shows one MapArea; downloads are cached per
+ * area, so the last picture still shows offline. fetch() and compose() block; setArea() runs on the same thread.
  */
 final class SatelliteMap {
 
-    /** 16:9 in degrees, zoomed so all of India fits top to bottom, Kashmir to Kanyakumari and Indira Point. */
-    static final double LON0 = 52, LON1 = 112, LAT0 = 5, LAT1 = 38.75;
-    /** The area the base maps in assets/satellite were made for; the map's area is cut out of them. */
-    private static final double ASSET_LON0 = 26, ASSET_LON1 = 126, ASSET_LAT0 = -11.25, ASSET_LAT1 = 45;
-    /** The satellite layers are fetched this many times larger than the screen, then scaled down when decoded. */
-    private static final int OVERSAMPLE = 2;
+    /** The area the assets in assets/satellite were made for; the map's area is cut out of them. */
+    private static final double ASSET_LON0 = MapArea.LIMIT_LON0, ASSET_LON1 = MapArea.LIMIT_LON1,
+            ASSET_LAT0 = MapArea.LIMIT_LAT0, ASSET_LAT1 = MapArea.LIMIT_LAT1;
     /** Meteosat-IODC takes a picture every 15 minutes. */
     private static final long SLOT_MS = 15 * 60_000L;
 
     private static final String TAG = "TvHome.Satellite";
     private static final String WMS = "https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.1.1"
             + "&request=GetMap&srs=EPSG:4326&styles=&bbox=%s,%s,%s,%s&width=%d&height=%d&layers=%s&format=image/jpeg";
-
-    /** Places named on the map, with their {lat, lon}. */
-    static final String[] CITIES = {"New Delhi", "Mumbai", "Kolkata", "Chennai", "Bengaluru", "Hyderabad",
-            "Ahmedabad", "Jaipur", "Patna", "Karachi", "Lahore", "Dhaka", "Kathmandu", "Colombo", "Dubai", "Muscat",
-            "Kabul", "Bangkok", "Yangon", "Srinagar", "Bhopal", "Guwahati", "Thiruvananthapuram"};
-    static final double[][] COORDS = {{28.61, 77.21}, {19.08, 72.88}, {22.57, 88.36}, {13.08, 80.27},
-            {12.97, 77.59}, {17.39, 78.49}, {23.02, 72.57}, {26.91, 75.79}, {25.59, 85.14}, {24.86, 67.01},
-            {31.55, 74.34}, {23.81, 90.41}, {27.72, 85.32}, {6.93, 79.86}, {25.20, 55.27}, {23.59, 58.41},
-            {34.56, 69.21}, {13.76, 100.50}, {16.87, 96.20}, {34.08, 74.80}, {23.26, 77.41}, {26.14, 91.74},
-            {8.52, 76.94}};
-    /** Names that go on the left of their dot, so close neighbours do not overlap. */
-    static final String[] LEFT = {"Bengaluru", "Ahmedabad", "Lahore"};
+    /** NASA GIBS: Blue Marble by day and Black Marble city lights by night, both 500 m, for a zoomed-in area. */
+    private static final String GIBS = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS"
+            + "&REQUEST=GetMap&VERSION=1.1.1&STYLES=&SRS=EPSG:4326&FORMAT=image/jpeg&BBOX=%s,%s,%s,%s&WIDTH=%d&HEIGHT=%d"
+            + "&LAYERS=%s";
 
     /** How many 15-minute pictures the animation loops through: the last three hours. */
     static final int FRAMES = 12;
 
     private final Context context;
-    private final File dir;
+    private final File root;
+    private File dir;
     private final int width, height;
+    private MapArea area;
+    /** The satellite layers come as tiles x tiles screen-sized pictures: 2 for India, 1 zoomed in. */
+    private int tiles;
 
-    SatelliteMap(Context context, int width, int height) {
+    SatelliteMap(Context context, int width, int height, MapArea area) {
         this.context = context.getApplicationContext();
         this.width = width;
         this.height = height;
-        dir = new File(context.getCacheDir(), "satellite_india");
+        root = new File(context.getCacheDir(), "satellite_areas");
+        // Pictures cached before areas had folders of their own; drop them.
+        deleteDir(new File(context.getCacheDir(), "satellite"));
+        deleteDir(new File(context.getCacheDir(), "satellite_india"));
+        setArea(area);
+    }
+
+    MapArea area() {
+        return area;
+    }
+
+    /** Shows another area: its own cache folder; the folders of areas other than this and India are deleted. */
+    void setArea(MapArea a) {
+        area = a;
+        tiles = a.zoom == 0 ? 2 : 1;
+        dir = new File(root, a.key());
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
-        // Pictures cached for the earlier, wider area would draw stretched; drop them.
-        deleteDir(new File(context.getCacheDir(), "satellite"));
+        base = null;
+        lights = null;
+        File[] old = root.listFiles();
+        if (old != null) {
+            for (File f : old) if (!f.getName().equals(a.key()) && !f.getName().equals(MapArea.home().key())) deleteDir(f);
+        }
     }
 
     static void deleteDir(File old) {
@@ -99,7 +113,7 @@ final class SatelliteMap {
 
     /** Whether this slot's real-colour picture is cached complete. */
     boolean have(long slot) {
-        return new File(dir, "nat" + slot + "_11.jpg").exists();
+        return new File(dir, "nat" + slot + "_" + (tiles - 1) + (tiles - 1) + ".jpg").exists();
     }
 
     /**
@@ -135,10 +149,10 @@ final class SatelliteMap {
         SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:00'Z'", Locale.US);
         iso.setTimeZone(TimeZone.getTimeZone("UTC"));
         String time = iso.format(new Date(slot));
-        double lonStep = (LON1 - LON0) / OVERSAMPLE, latStep = (LAT1 - LAT0) / OVERSAMPLE;
-        for (int row = 0; row < OVERSAMPLE; row++) {
-            for (int col = 0; col < OVERSAMPLE; col++) {
-                double west = LON0 + col * lonStep, north = LAT1 - row * latStep;
+        double lonStep = area.lonSpan() / tiles, latStep = area.latSpan() / tiles;
+        for (int row = 0; row < tiles; row++) {
+            for (int col = 0; col < tiles; col++) {
+                double west = area.lon0 + col * lonStep, north = area.lat1 - row * latStep;
                 String tile = name + ".new_" + row + col + ".jpg";
                 boolean ok = get(layer, time, tile, west, north - latStep, west + lonStep, north)
                         || get(layer, time, tile, west, north - latStep, west + lonStep, north);
@@ -150,8 +164,8 @@ final class SatelliteMap {
             Log.w(TAG, layer + " at " + time + " has holes; trying an earlier slot");
             return false;
         }
-        for (int row = 0; row < OVERSAMPLE; row++) {
-            for (int col = 0; col < OVERSAMPLE; col++) {
+        for (int row = 0; row < tiles; row++) {
+            for (int col = 0; col < tiles; col++) {
                 //noinspection ResultOfMethodCallIgnored
                 new File(dir, name + ".new_" + row + col + ".jpg").renameTo(new File(dir, name + "_" + row + col + ".jpg"));
             }
@@ -166,9 +180,9 @@ final class SatelliteMap {
     private float holes(int[] px, double[] sun) {
         int seen = 0, black = 0;
         for (int y = 0; y < height; y += 4) {
-            double lat = Math.toRadians(LAT1 - (LAT1 - LAT0) * (y + 0.5) / height);
+            double lat = Math.toRadians(area.lat1 - area.latSpan() * (y + 0.5) / height);
             for (int x = 0; x < width; x += 4) {
-                double lon = Math.toRadians(LON0 + (LON1 - LON0) * (x + 0.5) / width);
+                double lon = Math.toRadians(area.lon0 + area.lonSpan() * (x + 0.5) / width);
                 if (Math.cos(lat) * Math.cos(lon - Math.toRadians(45.5)) < 0.3) continue;
                 if (sun != null && Math.cos(lat) * Math.cos(lon) * sun[0] + Math.cos(lat) * Math.sin(lon) * sun[1]
                         + Math.sin(lat) * sun[2] < 0.1) continue;
@@ -183,8 +197,13 @@ final class SatelliteMap {
     private boolean get(String layer, String time, String name, double west, double south, double east, double north) {
         String url = String.format(Locale.US, WMS, fmt(west), fmt(south), fmt(east), fmt(north), width, height, layer)
                 + "&time=" + time;
+        return download(url, new File(dir, name), layer);
+    }
+
+    /** One picture into a file, through a .part file so a broken download never looks complete. */
+    private boolean download(String url, File target, String layer) {
         HttpURLConnection http = null;
-        File part = new File(dir, name + ".part");
+        File part = new File(target.getPath() + ".part");
         try {
             http = (HttpURLConnection) new URL(url).openConnection();
             http.setConnectTimeout(20000);
@@ -198,7 +217,7 @@ final class SatelliteMap {
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
-            return part.renameTo(new File(dir, name));
+            return part.renameTo(target);
         } catch (Exception e) {
             Log.w(TAG, layer + " fetch failed", e);
             //noinspection ResultOfMethodCallIgnored
@@ -218,16 +237,16 @@ final class SatelliteMap {
 
     /** The base maps and borders, decoded once for every frame. */
     private int[] base, lights;
-    private Bitmap borders;
+    private Borders borders;
 
     /**
      * The map for one slot: that slot's pictures under the sun of that moment, so the night side moves on through
      * the animation, with borders and names. Null when the base maps cannot be read.
      */
     Bitmap compose(long slot, double homeLat, double homeLon, String homeName) {
-        if (base == null) base = asset("satellite/day.jpg");
-        if (lights == null) lights = asset("satellite/night.jpg");
-        if (borders == null) borders = crop(decodeAsset("satellite/borders.png", Bitmap.Config.ARGB_8888));
+        if (base == null) base = baseMap("BlueMarble_NextGeneration", "base_day.jpg", "satellite/day.jpg");
+        if (lights == null) lights = baseMap("VIIRS_Black_Marble", "base_night.jpg", "satellite/night.jpg");
+        if (borders == null) borders = Borders.load(context);
         if (base == null || lights == null) return null;
         long utcMillis = slot;
         int[] sat = cached("nat" + slot);
@@ -236,7 +255,7 @@ final class SatelliteMap {
         double[] cosLon = new double[width], sinLon = new double[width];
         float[] edge = new float[width];
         for (int x = 0; x < width; x++) {
-            double deg = LON0 + (LON1 - LON0) * (x + 0.5) / width;
+            double deg = area.lon0 + area.lonSpan() * (x + 0.5) / width;
             // The satellite's pictures stop near 120°E in a hard line; fade them out before it.
             edge[x] = 1f - smooth(EDGE0, EDGE1, (float) deg);
             double lon = Math.toRadians(deg);
@@ -245,7 +264,7 @@ final class SatelliteMap {
         }
         int[] px = new int[width * height];
         for (int y = 0; y < height; y++) {
-            double lat = Math.toRadians(LAT1 - (LAT1 - LAT0) * (y + 0.5) / height);
+            double lat = Math.toRadians(area.lat1 - area.latSpan() * (y + 0.5) / height);
             double cl = Math.cos(lat), sl = Math.sin(lat);
             for (int x = 0; x < width; x++) {
                 int i = y * width + x;
@@ -256,9 +275,7 @@ final class SatelliteMap {
         Bitmap frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         frame.setPixels(px, 0, width, 0, 0, width, height);
         Canvas c = new Canvas(frame);
-        if (borders != null) {
-            c.drawBitmap(borders, null, new Rect(0, 0, width, height), new Paint(Paint.FILTER_BITMAP_FLAG));
-        }
+        if (borders != null) borders.draw(c, area, width, height, context.getResources().getDisplayMetrics().density);
         labels(c, homeLat, homeLon, homeName, utcMillis);
         return frame;
     }
@@ -418,14 +435,25 @@ final class SatelliteMap {
         text.setShadowLayer(4 * d, 0, d * 0.8f, 0xE6000000);
         dot.setColor(0xFFFFFFFF);
         dot.setShadowLayer(3 * d, 0, 0, 0xCC000000);
-        for (int i = 0; i < CITIES.length; i++) {
-            float x = x(COORDS[i][1]), y = y(COORDS[i][0]);
-            if (x < 0 || y < 0 || x > width || y > height) continue;
+        // The most important places first; a name that would overlap one already drawn is left out.
+        java.util.List<android.graphics.RectF> taken = new java.util.ArrayList<>();
+        float hx0 = x(homeLon), hy0 = y(homeLat);
+        taken.add(new android.graphics.RectF(hx0 - 12 * d, hy0 - 12 * d, hx0 + 16 * d + text.measureText(homeName) * 1.4f,
+                hy0 + 12 * d));
+        for (Cities.City city : Cities.visible(area)) {
+            if (city.name.equals(homeName)) continue;
+            float x = x(city.lon), y = y(city.lat);
+            float tw = text.measureText(city.name);
+            boolean left = city.left && area.zoom == 0;
+            float tx = left ? x - 6 * d - tw : x + 6 * d;
+            android.graphics.RectF box = new android.graphics.RectF(Math.min(tx, x - 3 * d), y - 8 * d,
+                    Math.max(tx + tw, x + 3 * d), y + 7 * d);
+            boolean clash = false;
+            for (android.graphics.RectF r : taken) clash |= android.graphics.RectF.intersects(r, box);
+            if (clash) continue;
+            taken.add(box);
             c.drawCircle(x, y, 2.4f * d, dot);
-            boolean left = false;
-            for (String l : LEFT) left |= l.equals(CITIES[i]);
-            float tx = left ? x - 6 * d - text.measureText(CITIES[i]) : x + 6 * d;
-            c.drawText(CITIES[i], tx, y + 4 * d, text);
+            c.drawText(city.name, tx, y + 4 * d, text);
         }
         // Home: a glowing ring, blue by day and gold by night, and a larger name.
         float hx = x(homeLon), hy = y(homeLat);
@@ -447,11 +475,11 @@ final class SatelliteMap {
     }
 
     private float x(double lon) {
-        return (float) ((lon - LON0) / (LON1 - LON0) * width);
+        return area.x(lon, width);
     }
 
     private float y(double lat) {
-        return (float) ((LAT1 - lat) / (LAT1 - LAT0) * height);
+        return area.y(lat, height);
     }
 
     /** A base map from the APK as pixels at map size. */
@@ -460,15 +488,35 @@ final class SatelliteMap {
         return b == null ? null : toPixels(b);
     }
 
+    /**
+     * A base map at map size: India from the APK; a zoomed-in area from GIBS at 500 m (cached), so it is sharper the
+     * closer it is, falling back to the APK's picture enlarged when GIBS cannot be reached.
+     */
+    private int[] baseMap(String layer, String file, String asset) {
+        if (area.zoom > 0) {
+            File f = new File(dir, file);
+            if (!f.exists()) {
+                String url = String.format(Locale.US, GIBS, fmt(area.lon0), fmt(area.lat0), fmt(area.lon1),
+                        fmt(area.lat1), width, height, layer);
+                download(url, f, layer);
+            }
+            if (f.exists()) {
+                Bitmap b = BitmapFactory.decodeFile(f.getPath());
+                if (b != null) return toPixels(b);
+            }
+        }
+        return asset(asset);
+    }
+
     /** The map's area cut out of a picture of the assets' area. */
-    private static Bitmap crop(Bitmap b) {
+    private Bitmap crop(Bitmap b) {
         if (b == null) return null;
         int w = b.getWidth(), h = b.getHeight();
-        int x0 = (int) Math.round((LON0 - ASSET_LON0) / (ASSET_LON1 - ASSET_LON0) * w);
-        int x1 = (int) Math.round((LON1 - ASSET_LON0) / (ASSET_LON1 - ASSET_LON0) * w);
-        int y0 = (int) Math.round((ASSET_LAT1 - LAT1) / (ASSET_LAT1 - ASSET_LAT0) * h);
-        int y1 = (int) Math.round((ASSET_LAT1 - LAT0) / (ASSET_LAT1 - ASSET_LAT0) * h);
-        Bitmap out = Bitmap.createBitmap(b, x0, y0, x1 - x0, y1 - y0);
+        int x0 = (int) Math.round((area.lon0 - ASSET_LON0) / (ASSET_LON1 - ASSET_LON0) * w);
+        int x1 = (int) Math.round((area.lon1 - ASSET_LON0) / (ASSET_LON1 - ASSET_LON0) * w);
+        int y0 = (int) Math.round((ASSET_LAT1 - area.lat1) / (ASSET_LAT1 - ASSET_LAT0) * h);
+        int y1 = (int) Math.round((ASSET_LAT1 - area.lat0) / (ASSET_LAT1 - ASSET_LAT0) * h);
+        Bitmap out = Bitmap.createBitmap(b, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
         if (out != b) b.recycle();
         return out;
     }
@@ -491,13 +539,13 @@ final class SatelliteMap {
     private int[] cached(String name) {
         Bitmap whole = null;
         try {
-            int tw = width / OVERSAMPLE, th = height / OVERSAMPLE;
-            for (int row = 0; row < OVERSAMPLE; row++) {
-                for (int col = 0; col < OVERSAMPLE; col++) {
+            int tw = width / tiles, th = height / tiles;
+            for (int row = 0; row < tiles; row++) {
+                for (int col = 0; col < tiles; col++) {
                     File f = new File(dir, name + "_" + row + col + ".jpg");
                     if (!f.exists()) continue;
                     BitmapFactory.Options o = new BitmapFactory.Options();
-                    o.inSampleSize = OVERSAMPLE;
+                    o.inSampleSize = tiles;
                     Bitmap tile = BitmapFactory.decodeFile(f.getPath(), o);
                     if (tile == null) continue;
                     if (whole == null) whole = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
