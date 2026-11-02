@@ -96,7 +96,8 @@ final class Overlays {
         if (layers.on(SatLayers.HEAT) && due("heat.png", 360)) {
             any |= get(GIBS + box + "&LAYERS=VIIRS_NOAA20_Thermal_Anomalies_375m_All&WIDTH=" + width + "&HEIGHT=" + height, "heat.png");
         }
-        if (layers.on(SatLayers.TEMPS) && due(temps(coords), 30)) any |= points(coords, "temperature_2m", temps(coords));
+        // Fetched even with the map's temperature pills off: the temperature list shows them too.
+        if (due(temps(coords), 30)) any |= points(coords, "temperature_2m", temps(coords));
         if (layers.on(SatLayers.WIND) && due("wind.json", 60)) {
             any |= points(windGrid(area), "wind_speed_10m,wind_direction_10m", "wind.json");
         }
@@ -113,7 +114,7 @@ final class Overlays {
         // as its 3 km pixels also flag sunlit rock and snow edges at a low probability.
         if (layers.on(SatLayers.HEAT)) layer(c, "heat.png", 0xFFFF5A3C, 1.0f, 110, 5, false);
         if (layers.on(SatLayers.FIRES)) layer(c, "fires.png", 0xFFFFC020, 1.4f, 120, 4, true);
-        if (layers.on(SatLayers.TEMPS)) temperatures(c, cities);
+        // The temperatures are drawn with the place names (SatelliteMap.labelLayer), each under its name.
         return out;
     }
 
@@ -174,14 +175,26 @@ final class Overlays {
                 px[i] = 0;
                 continue;
             }
-            float k = (t - 0.28f) / 0.72f;
-            int cr = Math.round(70 + 185 * k), cg = Math.round(140 - 100 * k), cb = 255;
-            int ca = Math.round(150 + 90 * k);
-            px[i] = ca << 24 | cr << 16 | cg << 8 | cb;
+            px[i] = radar((t - 0.28f) / 0.72f);
         }
         Bitmap recoloured = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
         c.drawBitmap(recoloured, null, new Rect(0, 0, width, height), new Paint(Paint.FILTER_BITMAP_FLAG));
         recoloured.recycle();
+    }
+
+    /** The radar palette: light rain pale blue, then blue, purple, magenta, red, orange and yellow for the heaviest. */
+    private static final int[] RADAR = {0x9663A9FF, 0xB02D63F0, 0xC28C3CDC, 0xD2DC2896, 0xDCF03232, 0xE6FF8C00, 0xF0FFE600};
+
+    private static int radar(float k) {
+        float f = Math.max(0, Math.min(1, k)) * (RADAR.length - 1);
+        int i = Math.min(RADAR.length - 2, (int) f);
+        float t = f - i;
+        int a = RADAR[i], b = RADAR[i + 1], out = 0;
+        for (int shift = 0; shift <= 24; shift += 8) {
+            int ca = (a >>> shift) & 0xFF, cb = (b >>> shift) & 0xFF;
+            out |= Math.round(ca + (cb - ca) * t) << shift;
+        }
+        return out;
     }
 
     /**
@@ -263,6 +276,11 @@ final class Overlays {
         if (t < 29) return 0xFFFFC94A;
         if (t < 34) return 0xFFFF9A3C;
         return 0xFFFF6A4A;
+    }
+
+    /** The latest temperature at each place, {°C} per place in order, or null before the first fetch. */
+    double[][] temperatures(List<Cities.City> cities) {
+        return read(temps(Cities.coords(cities)), 1);
     }
 
     /** The temperatures' file for this list of places, so a changed list never shows another place's value. */

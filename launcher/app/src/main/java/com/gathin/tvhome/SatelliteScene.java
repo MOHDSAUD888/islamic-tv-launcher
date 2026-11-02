@@ -62,9 +62,27 @@ final class SatelliteScene {
     private final TextView zoomLabel, padHint;
     private final FrameLayout stormLayer;
     private final GlassPanel clockCard, forecastCard, liveCard, menuCard;
-    private final TextView nowTemp, nowText, time, liveLabel;
-    private final LinearLayout days, menuRows;
-    private final WeatherIcon nowIcon = new WeatherIcon();
+    private final TextView time, liveLabel, tempsPage;
+    private final LinearLayout temps, menuRows;
+    /** The temperature list: place names and °C, home first; shown a page at a time. */
+    private final List<String> tempNames = new ArrayList<>();
+    private final List<Double> tempValues = new ArrayList<>();
+    private int tempPage;
+    /** Home's temperature from the weather, which the list puts first. */
+    private double homeTemp = Double.NaN;
+    /** Whether home is in the area on screen, so the list starts with it. */
+    private boolean homeShown = true;
+    private static final int TEMP_ROWS = 9;
+    /** The list's length at most: the largest places, four pages. */
+    private static final int TEMP_MAX = TEMP_ROWS * 4;
+    private static final long TEMP_PAGE_MS = 8000;
+    private final Runnable nextTempPage = new Runnable() {
+        @Override
+        public void run() {
+            tempPage++;
+            renderTemps();
+        }
+    };
     /** The composed pictures by slot, oldest first. Main thread only. */
     private final TreeMap<Long, Bitmap> frames = new TreeMap<>();
     /** The storms last fetched. Worker thread only. */
@@ -124,18 +142,15 @@ final class SatelliteScene {
         padHint = root.findViewById(R.id.satPadHint);
         liveDot = root.findViewById(R.id.satLiveDot);
         liveLabel = root.findViewById(R.id.satLiveLabel);
-        nowTemp = root.findViewById(R.id.satNowTemp);
-        nowText = root.findViewById(R.id.satNowText);
         time = root.findViewById(R.id.satTime);
-        days = root.findViewById(R.id.satDays);
-        ((ImageView) root.findViewById(R.id.satNowIcon)).setImageDrawable(nowIcon);
+        temps = root.findViewById(R.id.satTemps);
+        tempsPage = root.findViewById(R.id.satTempsPage);
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         width = dm.widthPixels;
         height = dm.heightPixels;
         lat = parse(ctx.getString(R.string.latitude), 26.85);
         lon = parse(ctx.getString(R.string.longitude), 80.95);
         city = ctx.getString(R.string.weather_city);
-        ((TextView) root.findViewById(R.id.satPlace)).setText(city);
         target = shown = MapArea.saved(ctx);
         map = new SatelliteMap(ctx, width, height, target);
         overlays = new Overlays(ctx, width, height, target);
@@ -163,7 +178,7 @@ final class SatelliteScene {
         time.setText("Satellite  ·  loading pictures…");
         Weather.Now cached = Weather.cached(ctx);
         if (cached != null) showWeather(cached);
-        else nowText.setText("Loading weather…");
+        renderTemps();
     }
 
     void start() {
@@ -188,6 +203,7 @@ final class SatelliteScene {
                 }
             }
             // What is cached first, so the loop starts at once; then the newest pictures.
+            Cities.load(ctx);
             storms = Cyclones.cached(ctx, now);
             stormKey = key(storms);
             showOverlays(gen);
@@ -422,7 +438,12 @@ final class SatelliteScene {
         Bitmap picture, names;
         try {
             picture = overlays.draw(Cities.visible(area));
-            names = map.labelLayer(lat, lon, city, now);
+            List<Cities.City> places = Cities.visible(area);
+            double[][] values = overlays.temperatures(places);
+            names = map.labelLayer(lat, lon, city, now, layers.on(SatLayers.TEMPS) ? values : null);
+            handler.post(() -> {
+                if (running && gen == generation) showTemps(places, values, area.contains(lat, lon));
+            });
             if (layers.on(SatLayers.STORMS)) map.drawStorms(new Canvas(picture), storms);
         } catch (Exception | OutOfMemoryError e) {
             return;
@@ -639,44 +660,74 @@ final class SatelliteScene {
         });
     }
 
-    // ---- the forecast card ----
+    // ---- the temperature list ----
 
     private void showWeather(Weather.Now w) {
-        nowIcon.set(Weather.kind(w.code), w.isDay);
-        nowTemp.setText(String.format(Locale.US, "%d°", Math.round(w.temp)));
-        nowText.setText(String.format(Locale.US, "%s  ·  Feels %d°  ·  %d%%", Weather.describe(w.code),
-                Math.round(w.feels), w.humidity));
-        days.removeAllViews();
-        if (w.dayNames.length == 0) return;
-        double min = Double.MAX_VALUE, max = -Double.MAX_VALUE;
-        for (int i = 0; i < w.dayNames.length; i++) {
-            min = Math.min(min, w.dayMin[i]);
-            max = Math.max(max, w.dayMax[i]);
+        boolean had = !Double.isNaN(homeTemp);
+        homeTemp = w.temp;
+        if (!tempNames.isEmpty() && tempNames.get(0).equals(city)) tempValues.set(0, homeTemp);
+        else if (!had && homeShown) {
+            tempNames.add(0, city);
+            tempValues.add(0, homeTemp);
         }
+        renderTemps();
+    }
+
+    /**
+     * The places in the area with their temperature now, home first when it is in the area; places without a value
+     * are left out.
+     */
+    private void showTemps(List<Cities.City> places, double[][] values, boolean homeInArea) {
+        tempNames.clear();
+        tempValues.clear();
+        homeShown = homeInArea;
+        if (homeInArea && !Double.isNaN(homeTemp)) {
+            tempNames.add(city);
+            tempValues.add(homeTemp);
+        }
+        for (int i = 0; values != null && i < places.size() && i < values.length && tempNames.size() < TEMP_MAX; i++) {
+            if (Double.isNaN(values[i][0]) || places.get(i).name.equals(city)) continue;
+            tempNames.add(places.get(i).name);
+            tempValues.add(values[i][0]);
+        }
+        tempPage = 0;
+        renderTemps();
+    }
+
+    /** One page of the list: name and a pill in the map's temperature colours. */
+    private void renderTemps() {
+        handler.removeCallbacks(nextTempPage);
+        temps.removeAllViews();
         float d = ctx.getResources().getDisplayMetrics().density;
-        for (int i = 0; i < w.dayNames.length; i++) {
+        if (tempNames.isEmpty()) {
+            temps.addView(label("Loading temperatures…", 10, 0xB3FFFFFF, Gravity.START));
+            tempsPage.setText("");
+            return;
+        }
+        int pages = (tempNames.size() + TEMP_ROWS - 1) / TEMP_ROWS;
+        tempPage %= pages;
+        tempsPage.setText(pages > 1 ? (tempPage + 1) + " / " + pages : "");
+        // A short last page keeps the card's height, so the clock above it stays put.
+        temps.setMinimumHeight(pages > 1 ? Math.round(TEMP_ROWS * 19 * d) : 0);
+        for (int i = tempPage * TEMP_ROWS; i < Math.min(tempNames.size(), (tempPage + 1) * TEMP_ROWS); i++) {
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            days.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.round(20 * d)));
-            row.addView(label(w.dayNames[i], 10, 0xF2FFFFFF, Gravity.START),
-                    new LinearLayout.LayoutParams(Math.round(38 * d), LinearLayout.LayoutParams.WRAP_CONTENT));
-            ImageView icon = new ImageView(ctx);
-            WeatherIcon wi = new WeatherIcon();
-            wi.set(Weather.kind(w.dayCodes[i]), true);
-            icon.setImageDrawable(wi);
-            row.addView(icon, new LinearLayout.LayoutParams(Math.round(16 * d), Math.round(16 * d)));
-            row.addView(label(String.format(Locale.US, "%d°", Math.round(w.dayMin[i])), 10, 0xB3FFFFFF, Gravity.END),
-                    new LinearLayout.LayoutParams(Math.round(26 * d), LinearLayout.LayoutParams.WRAP_CONTENT));
-            TempBar bar = new TempBar(ctx);
-            bar.set(w.dayMin[i], w.dayMax[i], min, max);
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, Math.round(3 * d), 1f);
-            bp.setMarginStart(Math.round(6 * d));
-            bp.setMarginEnd(Math.round(6 * d));
-            row.addView(bar, bp);
-            row.addView(label(String.format(Locale.US, "%d°", Math.round(w.dayMax[i])), 10, 0xFFFFFFFF, Gravity.END),
-                    new LinearLayout.LayoutParams(Math.round(24 * d), LinearLayout.LayoutParams.WRAP_CONTENT));
+            temps.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.round(19 * d)));
+            boolean home = i == 0 && tempNames.get(0).equals(city);
+            TextView name = label(tempNames.get(i), 11, home ? 0xFFFFFFFF : 0xE6FFFFFF, Gravity.START);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            double t = tempValues.get(i);
+            TextView pill = label(String.format(Locale.US, "%d°", Math.round(t)), 10, 0xFF101010, Gravity.CENTER);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(7 * d);
+            bg.setColor(Overlays.tempColor(t));
+            pill.setBackground(bg);
+            row.addView(pill, new LinearLayout.LayoutParams(Math.round(34 * d), Math.round(15 * d)));
         }
+        if (pages > 1 && running) handler.postDelayed(nextTempPage, TEMP_PAGE_MS);
     }
 
     private TextView label(String text, int sp, int color, int gravity) {

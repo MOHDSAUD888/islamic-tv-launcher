@@ -333,9 +333,14 @@ final class SatelliteMap {
         dash.setPathEffect(new android.graphics.DashPathEffect(new float[]{5 * d, 4 * d}, 0));
         dash.setColor(0xD9FFFFFF);
         line.setColor(0xF2FFFFFF);
+        // Each part of the track in the colour of the storm's strength on it, as storm maps draw it.
+        line.setStrokeWidth(3f * d);
+        dash.setStrokeWidth(2.6f * d);
         for (int k = 1; k < st.track.size(); k++) {
             Cyclones.Point a = st.track.get(k - 1), b = st.track.get(k);
-            c.drawLine(x(a.lon), y(a.lat), x(b.lon), y(b.lat), b.forecast ? dash : line);
+            Paint p = b.forecast ? dash : line;
+            p.setColor(categoryColor(b.category));
+            c.drawLine(x(a.lon), y(a.lat), x(b.lon), y(b.lat), p);
         }
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         dot.setShadowLayer(3 * d, 0, 0, 0xCC000000);
@@ -442,9 +447,9 @@ final class SatelliteMap {
      * The place names and the home marker on a transparent picture of their own, shown above the clouds and the wind
      * so a name on a white cloud or under the streaks still reads; each name has a dark outline.
      */
-    Bitmap labelLayer(double homeLat, double homeLon, String homeName, long utcMillis) {
+    Bitmap labelLayer(double homeLat, double homeLon, String homeName, long utcMillis, double[][] temps) {
         Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        labels(new Canvas(out), homeLat, homeLon, homeName, utcMillis);
+        labels(new Canvas(out), homeLat, homeLon, homeName, utcMillis, temps);
         return out;
     }
 
@@ -455,7 +460,11 @@ final class SatelliteMap {
         c.drawText(s, x, y, fill);
     }
 
-    private void labels(Canvas c, double homeLat, double homeLon, String homeName, long utcMillis) {
+    /**
+     * temps, when given, is the temperature at each of Cities.visible(area) in order: then each place is its name with
+     * a pill of its temperature under it, as a weather map shows them; without, a dot and the name beside it.
+     */
+    private void labels(Canvas c, double homeLat, double homeLon, String homeName, long utcMillis, double[][] temps) {
         float d = context.getResources().getDisplayMetrics().density;
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -482,10 +491,35 @@ final class SatelliteMap {
         float hx0 = x(homeLon), hy0 = y(homeLat);
         taken.add(new android.graphics.RectF(hx0 - 12 * d, hy0 - 12 * d, hx0 + 16 * d + text.measureText(homeName) * 1.4f,
                 hy0 + 12 * d));
-        for (Cities.City city : Cities.visible(area)) {
+        Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pill.setShadowLayer(2.5f * d, 0, 0.8f * d, 0x99000000);
+        Paint pillText = new Paint(text);
+        pillText.clearShadowLayer();
+        pillText.setColor(0xFF141414);
+        pillText.setTextSize(10.5f * d);
+        java.util.List<Cities.City> places = Cities.visible(area);
+        for (int i = 0; i < places.size(); i++) {
+            Cities.City city = places.get(i);
             if (city.name.equals(homeName)) continue;
             float x = x(city.lon), y = y(city.lat);
             float tw = text.measureText(city.name);
+            if (temps != null && i < temps.length && !Double.isNaN(temps[i][0])) {
+                // Name above the place, its temperature in a pill below, both centred on it.
+                String t = Math.round(temps[i][0]) + "°";
+                float pw = pillText.measureText(t) + 12 * d, ph = 15 * d;
+                android.graphics.RectF box = new android.graphics.RectF(x - Math.max(tw, pw) / 2 - 2 * d, y - 13 * d,
+                        x + Math.max(tw, pw) / 2 + 2 * d, y + 4 * d + ph);
+                boolean clash = false;
+                for (android.graphics.RectF r : taken) clash |= android.graphics.RectF.intersects(r, box);
+                if (clash) continue;
+                taken.add(box);
+                outlined(c, city.name, x - tw / 2, y - 2 * d, text, outline);
+                pill.setColor(Overlays.tempColor(temps[i][0]));
+                android.graphics.RectF p = new android.graphics.RectF(x - pw / 2, y + 3 * d, x + pw / 2, y + 3 * d + ph);
+                c.drawRoundRect(p, ph / 2, ph / 2, pill);
+                c.drawText(t, x - pillText.measureText(t) / 2, p.bottom - 4 * d, pillText);
+                continue;
+            }
             boolean left = city.left && area.zoom == 0;
             float tx = left ? x - 6 * d - tw : x + 6 * d;
             android.graphics.RectF box = new android.graphics.RectF(Math.min(tx, x - 3 * d), y - 8 * d,

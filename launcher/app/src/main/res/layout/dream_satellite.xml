@@ -128,6 +128,7 @@
             android:paddingEnd="14dp"
             android:paddingBottom="6dp">
 
+            <!-- Now, at each place in the area on screen (SatelliteScene.showTemps); a long list turns pages. -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -135,43 +136,29 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/satPlace"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:fontFamily="@string/font_medium"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="13sp" />
-
-                <ImageView
-                    android:id="@+id/satNowIcon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:importantForAccessibility="no" />
+                    android:letterSpacing="0.12"
+                    android:text="TEMPERATURE NOW"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="9sp" />
 
                 <TextView
-                    android:id="@+id/satNowTemp"
+                    android:id="@+id/satTempsPage"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:fontFamily="@string/font_light"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="16sp" />
+                    android:fontFamily="@string/font_regular"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="9sp" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/satNowText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="@string/font_regular"
-                android:textColor="#B3FFFFFF"
-                android:textSize="9sp" />
-
             <LinearLayout
-                android:id="@+id/satDays"
+                android:id="@+id/satTemps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="4dp"
                 android:orientation="vertical" />
         </com.gathin.tvhome.GlassPanel>
     </LinearLayout>
@@ -387,7 +374,7 @@
         android:fontFamily="@string/font_regular"
         android:shadowColor="#CC000000"
         android:shadowRadius="4"
-        android:text="© EUMETSAT · Meteosat-IODC · NASA · GDACS/JTWC · Open-Meteo"
+        android:text="© EUMETSAT · Meteosat-IODC · NASA · GDACS/JTWC · Open-Meteo · GeoNames"
         android:textColor="#99FFFFFF"
         android:textSize="10sp" />
 </FrameLayout>

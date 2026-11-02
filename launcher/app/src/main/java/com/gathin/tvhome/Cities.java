@@ -1,11 +1,16 @@
 package com.gathin.tvhome;
 
+import android.content.Context;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Places named on the Live Satellite map. Like a web map, more appear as the map zooms in: tier 0 from the start,
- * tier 1 from zoom 2, tier 2 from zoom 4.
+ * tier 1 from zoom 2, tier 2 from zoom 4; then towns from GeoNames (assets/satellite/towns.tsv, every place of 15,000
+ * people or more in the map's region, largest first), smaller ones the closer the map is.
  */
 final class Cities {
 
@@ -164,7 +169,46 @@ final class Cities {
         add(2, "Moradabad", 28.84, 78.77);
     }
 
+    /** The smallest town named at each zoom level; none at the first two. */
+    private static final int[] MIN_POPULATION = {Integer.MAX_VALUE, 1_000_000, 500_000, 200_000, 80_000, 30_000, 15_000};
+    /** At most this many places in one area: more would only be dropped as overlapping. */
+    private static final int MAX_PLACES = 90;
+
+    private static String[] townNames;
+    private static float[] townLat, townLon;
+    private static int[] townPop;
+
     private Cities() {
+    }
+
+    /** Reads the towns once per process. */
+    static synchronized void load(Context context) {
+        if (townNames != null) return;
+        List<String> names = new ArrayList<>();
+        List<float[]> at = new ArrayList<>();
+        List<Integer> pops = new ArrayList<>();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                context.getAssets().open("satellite/towns.tsv"), "UTF-8"), 65536)) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                String[] f = line.split("\t");
+                if (f.length < 4) continue;
+                names.add(f[0]);
+                at.add(new float[]{Float.parseFloat(f[1]), Float.parseFloat(f[2])});
+                pops.add(Integer.parseInt(f[3]));
+            }
+        } catch (Exception e) {
+            // the named places alone still work
+        }
+        townLat = new float[at.size()];
+        townLon = new float[at.size()];
+        townPop = new int[at.size()];
+        for (int i = 0; i < at.size(); i++) {
+            townLat[i] = at.get(i)[0];
+            townLon[i] = at.get(i)[1];
+            townPop[i] = pops.get(i);
+        }
+        townNames = names.toArray(new String[0]);
     }
 
     /** The places to name in this area, the most important first. */
@@ -173,6 +217,20 @@ final class Cities {
         List<City> out = new ArrayList<>();
         for (int tier = 0; tier <= maxTier; tier++) {
             for (City c : ALL) if (c.tier == tier && area.contains(c.lat, c.lon)) out.add(c);
+        }
+        String[] names = townNames;
+        if (names == null) return out;
+        int min = MIN_POPULATION[Math.min(area.zoom, MIN_POPULATION.length - 1)];
+        // The towns are largest first, so the first ones in the area are the ones to keep.
+        for (int i = 0; i < names.length && out.size() < MAX_PLACES; i++) {
+            if (townPop[i] < min) break;
+            if (!area.contains(townLat[i], townLon[i])) continue;
+            boolean known = false;
+            for (City c : out) {
+                known |= c.name.equalsIgnoreCase(names[i])
+                        || Math.abs(c.lat - townLat[i]) < 0.08 && Math.abs(c.lon - townLon[i]) < 0.08;
+            }
+            if (!known) out.add(new City(names[i], townLat[i], townLon[i], 3, false));
         }
         return out;
     }
