@@ -104,12 +104,50 @@ final class SatelliteMap {
         old.delete();
     }
 
+    /** The newest picture the server says it has (its scan's start time), or 0 before it has been asked. */
+    private static volatile long latest;
+
     /**
-     * The slots the animation should hold now, newest first. The newest picture is often still being made and
-     * comes back with black blocks, so the loop ends half an hour ago.
+     * Asks the server which picture is its newest. A picture is named by when its scan began and is ready some 20 to
+     * 30 minutes after; a fixed half hour back put the loop's end up to 45 minutes behind. Blocks (worker).
+     */
+    static void refreshLatest() {
+        HttpURLConnection http = null;
+        try {
+            http = (HttpURLConnection) new URL("https://view.eumetsat.int/geoserver/msg_iodc/wms?service=WMS"
+                    + "&request=GetCapabilities&version=1.3.0").openConnection();
+            http.setConnectTimeout(15000);
+            http.setReadTimeout(30000);
+            if (http.getResponseCode() != 200) return;
+            String caps;
+            try (InputStream in = http.getInputStream()) {
+                java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[16384];
+                int n;
+                while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+                caps = buf.toString("UTF-8");
+            }
+            int at = caps.indexOf("<Name>rgb_naturalenhncd</Name>");
+            int d = at < 0 ? -1 : caps.indexOf("default=\"", at);
+            if (d < 0) return;
+            String iso = caps.substring(d + 9, caps.indexOf('"', d + 9));
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            latest = f.parse(iso.substring(0, 19)).getTime() / SLOT_MS * SLOT_MS;
+        } catch (Exception e) {
+            Log.w(TAG, "newest picture time unknown", e);
+        } finally {
+            if (http != null) http.disconnect();
+        }
+    }
+
+    /**
+     * The slots the animation should hold now, newest first: from the server's newest picture when it has said
+     * (refreshLatest), else from half an hour ago, as the newest is often still being made then.
      */
     static long[] wanted(long now) {
-        long newest = (now - 30 * 60_000L) / SLOT_MS * SLOT_MS;
+        long guess = (now - 30 * 60_000L) / SLOT_MS * SLOT_MS;
+        long newest = latest > guess && latest <= now ? latest : guess;
         long[] out = new long[FRAMES];
         for (int i = 0; i < FRAMES; i++) out[i] = newest - i * SLOT_MS;
         return out;
@@ -141,11 +179,23 @@ final class SatelliteMap {
     }
 
     boolean fetch(long slot) {
-        if (!tiles("msg_iodc:rgb_naturalenhncd", "nat" + slot, slot, true)) return false;
-        tiles("msg_iodc:ir108", "ir" + slot, slot, false);
+        // The three layers at once: the server answers each slowly, so in turn they took three times as long.
+        Thread ir = new Thread(() -> tiles("msg_iodc:ir108", "ir" + slot, slot, false), "satellite-ir");
         // H SAF's rain rate for the same moment (H63: the infrared calibrated by microwave passes), for the Rain layer.
-        if (rain) tiles("msg_iodc:h63", "wet" + slot, slot, false);
-        return true;
+        Thread wet = rain ? new Thread(() -> tiles("msg_iodc:h63", "wet" + slot, slot, false), "satellite-rain") : null;
+        ir.start();
+        if (wet != null) wet.start();
+        boolean ok = tiles("msg_iodc:rgb_naturalenhncd", "nat" + slot, slot, true);
+        try {
+            ir.join();
+            if (wet != null) wet.join();
+        } catch (InterruptedException e) {
+            ir.interrupt();
+            if (wet != null) wet.interrupt();
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        return ok;
     }
 
     /** Deletes the cached pictures of every slot not in keep. */
@@ -182,9 +232,11 @@ final class SatelliteMap {
                 if (!ok) return false;
             }
         }
-        int[] px = cached(name + ".new");
-        // The rain is transparent where it is dry, so it has no holes to look for.
-        boolean dry = layer.endsWith("h63");
+        // Only the real-colour picture is checked for holes, on a picture a quarter the size (decoding every
+        // download at full size kept the TV short of memory). The rain is transparent where it is dry, and the
+        // infrared is near black over hot ground by day, so black there is no sign of a hole.
+        boolean dry = !layer.endsWith("rgb_naturalenhncd");
+        int[] px = dry ? new int[0] : preview(name + ".new");
         if (px == null || !dry && holes(px, daylightOnly ? Earth.sunVector(slot) : null) > 0.01f) {
             Log.w(TAG, layer + " at " + time + " has holes; trying an earlier slot");
             return false;
@@ -204,9 +256,10 @@ final class SatelliteMap {
      */
     private float holes(int[] px, double[] sun) {
         int seen = 0, black = 0;
-        for (int y = 0; y < height; y += 4) {
+        int width = this.width / PREVIEW, height = this.height / PREVIEW;
+        for (int y = 0; y < height; y++) {
             double lat = Math.toRadians(area.lat1 - area.latSpan() * (y + 0.5) / height);
-            for (int x = 0; x < width; x += 4) {
+            for (int x = 0; x < width; x++) {
                 double lon = Math.toRadians(area.lon0 + area.lonSpan() * (x + 0.5) / width);
                 if (Math.cos(lat) * Math.cos(lon - Math.toRadians(45.5)) < 0.3) continue;
                 if (sun != null && Math.cos(lat) * Math.cos(lon) * sun[0] + Math.cos(lat) * Math.sin(lon) * sun[1]
@@ -755,6 +808,35 @@ final class SatelliteMap {
         } catch (Exception | OutOfMemoryError e) {
             if (whole != null) whole.recycle();
             return null;
+        }
+    }
+
+    /** Previews are this many times smaller than the map each way. */
+    private static final int PREVIEW = 4;
+
+    /** A cached layer at a quarter of the map's size, for the hole check; null when a tile is missing or broken. */
+    private int[] preview(String name) {
+        int w = width / PREVIEW, h = height / PREVIEW, tw = w / tiles, th = h / tiles;
+        Bitmap whole = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas c = new Canvas(whole);
+            for (int row = 0; row < tiles; row++) {
+                for (int col = 0; col < tiles; col++) {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inSampleSize = PREVIEW;
+                    Bitmap tile = BitmapFactory.decodeFile(new File(dir, name + "_" + row + col + ".jpg").getPath(), o);
+                    if (tile == null) return null;
+                    c.drawBitmap(tile, null, new Rect(col * tw, row * th, (col + 1) * tw, (row + 1) * th), null);
+                    tile.recycle();
+                }
+            }
+            int[] px = new int[w * h];
+            whole.getPixels(px, 0, w, 0, 0, w, h);
+            return px;
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        } finally {
+            whole.recycle();
         }
     }
 

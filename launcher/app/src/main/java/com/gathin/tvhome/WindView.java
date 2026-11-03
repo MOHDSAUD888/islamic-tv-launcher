@@ -17,10 +17,11 @@ final class WindView extends View {
 
     private static final int PARTICLES = 2000;
     /** Positions kept per streak: the tail's length in frames. */
-    private static final int TAIL = 12;
+    private static final int TAIL = 10;
     /** Map pixels moved per frame for each km/h of wind. */
-    private static final float SPEED = 0.04f;
-    private static final int LIFE = 150;
+    private static final float SPEED = 0.08f;
+    private static final int LIFE = 75;
+    private static final long FRAME_MS = 33;
 
     private final Random random = new Random();
     private final Paint[] paints = new Paint[TAIL - 1];
@@ -192,8 +193,8 @@ final class WindView extends View {
             tx[base] = x + w[0] * speed;
             ty[base] = y - w[1] * speed;
             strength[i] = Math.min(1f, (float) Math.hypot(w[0], w[1]) / 25f);
-            // Fade in over the first 15 frames and out over the last 25; calm air draws a dimmer, shorter tail.
-            float fade = age[i] < 15 ? age[i] / 15f : life[i] - age[i] < 25 ? (life[i] - age[i]) / 25f : 1f;
+            // Fade in over the first 8 frames and out over the last 12; calm air draws a dimmer, shorter tail.
+            float fade = age[i] < 8 ? age[i] / 8f : life[i] - age[i] < 12 ? (life[i] - age[i]) / 12f : 1f;
             // Near-calm air would draw only dots; it is left out, as wind maps leave calm areas clear.
             if (strength[i] < 0.12f) continue;
             int segs = Math.max(2, Math.round((TAIL - 1) * fade * (0.4f + 0.6f * strength[i])));
@@ -210,6 +211,7 @@ final class WindView extends View {
         for (int k = 0; k < segments.length; k++) {
             if (counts[k] > 0) canvas.drawLines(segments[k], 0, counts[k], paints[k]);
         }
-        if (running) postInvalidateOnAnimation();
+        // 30 frames a second: smooth enough for streaks, and half the work of drawing at every vsync.
+        if (running) postInvalidateDelayed(FRAME_MS);
     }
 }

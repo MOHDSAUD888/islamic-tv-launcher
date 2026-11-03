@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -38,7 +39,10 @@ import java.util.concurrent.TimeUnit;
  */
 final class SatelliteScene {
 
-    private static final long SYNC_MS = 15 * 60_000L;
+    /** How often to look for a new picture: a new one is ready every 15 minutes, and is shown within 5 of it. */
+    private static final long SYNC_MS = 5 * 60_000L;
+    /** Downloads at once: the servers answer slowly, so several in flight fill the wait. */
+    private static final int DOWNLOADS = 4;
     /**
      * The loop: each picture dissolves into the next over the whole step with no pause between, so the clouds seem
      * to flow rather than jump 15 minutes at a time; the newest is held before the loop starts again.
@@ -405,24 +409,46 @@ final class SatelliteScene {
         if (worker == null) return;
         worker.execute(() -> {
             int gen = appliedGen;
+            SatelliteMap.refreshLatest();
             long now = System.currentTimeMillis();
             long[] want = SatelliteMap.wanted(now);
             // The newest picture first, so a new area shows soon; then the layers, which show while the rest comes in.
             if (!map.have(want[0]) && map.fetch(want[0])) composeFrame(want[0], want[0], gen);
             if (gen != generation) return;
-            boolean redraw = overlays.fetch(Cities.coords(Cities.visible(map.area())));
-            List<Cyclones.Storm> fresh = Cyclones.fetch(ctx, MapArea.LIMIT_LON0, MapArea.LIMIT_LON1,
-                    MapArea.LIMIT_LAT0, MapArea.LIMIT_LAT1);
-            if (fresh != null && !key(fresh).equals(stormKey)) {
-                storms = fresh;
-                stormKey = key(fresh);
-                redraw = true;
-            }
-            if (redraw) showOverlays(gen);
-            for (long slot : want) {
-                if (Thread.currentThread().isInterrupted() || gen != generation) return;
-                if (!map.have(slot) && map.fetch(slot)) composeFrame(slot, want[0], gen);
-                else if (map.have(slot) && map.wantsRain(slot) && map.fetchRain(slot)) composeFrame(slot, want[0], gen);
+            // The rest downloads several at a time, the layers and storms alongside the pictures; drawing stays on
+            // this worker, newest picture first, as each download it waits for comes in.
+            ExecutorService pool = Executors.newFixedThreadPool(DOWNLOADS, r -> new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                r.run();
+            }, "satellite-download"));
+            try {
+                Future<Boolean> layers = pool.submit(() -> overlays.fetch(Cities.coords(Cities.visible(map.area()))));
+                Future<List<Cyclones.Storm>> stormFetch = pool.submit(() -> Cyclones.fetch(ctx, MapArea.LIMIT_LON0,
+                        MapArea.LIMIT_LON1, MapArea.LIMIT_LAT0, MapArea.LIMIT_LAT1));
+                List<Future<Boolean>> pictures = new ArrayList<>();
+                for (long slot : want) {
+                    if (!map.have(slot)) pictures.add(pool.submit(() -> map.fetch(slot)));
+                    else if (map.wantsRain(slot)) pictures.add(pool.submit(() -> map.fetchRain(slot)));
+                    else pictures.add(null);
+                }
+                boolean redraw = layers.get();
+                List<Cyclones.Storm> fresh = stormFetch.get();
+                if (fresh != null && !key(fresh).equals(stormKey)) {
+                    storms = fresh;
+                    stormKey = key(fresh);
+                    redraw = true;
+                }
+                if (redraw && gen == generation) showOverlays(gen);
+                for (int i = 0; i < want.length; i++) {
+                    if (Thread.currentThread().isInterrupted() || gen != generation) return;
+                    if (succeeded(pictures.get(i))) composeFrame(want[i], want[0], gen);
+                }
+            } catch (InterruptedException e) {
+                return;
+            } catch (java.util.concurrent.ExecutionException e) {
+                // a download that threw is simply missing until the next sync
+            } finally {
+                pool.shutdownNow();
             }
             map.prune(want);
             handler.post(() -> frames.headMap(want[want.length - 1]).clear());
@@ -621,6 +647,16 @@ final class SatelliteScene {
                 label.animate().translationX(lx).translationY(ly).setDuration(duration)
                         .setInterpolator(new LinearInterpolator()).start();
             }
+        }
+    }
+
+    /** Whether a download came in; false when it failed or threw. Waits for it. */
+    private static boolean succeeded(Future<Boolean> download) throws InterruptedException {
+        if (download == null) return false;
+        try {
+            return download.get();
+        } catch (java.util.concurrent.ExecutionException e) {
+            return false;
         }
     }
 

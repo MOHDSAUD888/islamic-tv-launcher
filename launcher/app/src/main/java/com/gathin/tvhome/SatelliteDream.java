@@ -42,6 +42,7 @@ public class SatelliteDream extends DreamService {
     @Override
     public void onDreamingStarted() {
         super.onDreamingStarted();
+        BackgroundApps.trim(this);
         scene.start();
     }
 
