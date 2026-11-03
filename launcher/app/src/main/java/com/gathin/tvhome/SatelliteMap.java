@@ -332,8 +332,8 @@ final class SatelliteMap {
 
     /**
      * A storm, Zoom Earth style: the uncertainty cone, the track (solid so far, dashed ahead) with dots coloured by
-     * strength, and its name and wind beside where it is now. The spinning symbol itself is a view over the map
-     * (SatelliteDream), so it can turn.
+     * strength. The spinning symbol and its name and wind are views over the map (SatelliteScene), so they can
+     * turn and follow the storm along its track through the loop.
      */
     private void storm(Canvas c, Cyclones.Storm st) {
         float d = context.getResources().getDisplayMetrics().density;
@@ -377,26 +377,6 @@ final class SatelliteMap {
             dot.setColor(categoryColor(p.category));
             c.drawCircle(x(p.lon), y(p.lat), (p.forecast ? 3.6f : 4.6f) * d, dot);
         }
-        // Name and wind, in a small dark pill beside the storm.
-        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        try {
-            text.setTypeface(UiFont.get(context, R.string.font_medium));
-        } catch (Exception ignored) {
-            // the system font is fine
-        }
-        text.setTextSize(12.5f * d);
-        text.setColor(0xFFFFFFFF);
-        String label = st.name + (st.windKmh > 0 ? "  ·  " + st.windKmh + " km/h" : "");
-        // Up and to the right of the storm, clear of the coastal city names under it.
-        float tx = x(st.lon) + 22 * d, ty = y(st.lat) - 14 * d;
-        float w = text.measureText(label);
-        Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        pill.setColor(0xB3101418);
-        c.drawRoundRect(tx - 8 * d, ty - 14 * d, tx + w + 8 * d, ty + 6 * d, 10 * d, 10 * d, pill);
-        Paint chip = new Paint(Paint.ANTI_ALIAS_FLAG);
-        chip.setColor(alertColor(st.alert));
-        c.drawRoundRect(tx - 8 * d, ty - 14 * d, tx - 4 * d, ty + 6 * d, 2 * d, 2 * d, chip);
-        c.drawText(label, tx, ty, text);
     }
 
     /** Track dot colours by strength, as storm maps draw them: depression blue, storm yellow, cyclone orange-red. */
@@ -493,6 +473,41 @@ final class SatelliteMap {
      * temps, when given, is the temperature at each of Cities.visible(area) in order: then each place is its name with
      * a pill of its temperature under it, as a weather map shows them; without, a dot and the name beside it.
      */
+    static String stormLabel(Cyclones.Storm st) {
+        return st.name + (st.windKmh > 0 ? "  ·  " + st.windKmh + " km/h" : "");
+    }
+
+    /** How far back the loop's first picture is, about. */
+    private static final long LOOP_SPAN_MS = 3 * 3_600_000L + 30 * 60_000L;
+
+    /** Where the storms' symbols and name pills are, so labels() keeps the place names off them. */
+    private final java.util.List<android.graphics.RectF> stormBoxes = new java.util.ArrayList<>();
+
+    /** The storms drawn on the map now (none when the layer is off), read by the next labelLayer(). */
+    void setStorms(java.util.List<Cyclones.Storm> storms) {
+        float d = context.getResources().getDisplayMetrics().density;
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        try {
+            text.setTypeface(UiFont.get(context, R.string.font_medium));
+        } catch (Exception ignored) {
+            // the system font is fine
+        }
+        text.setTextSize(12.5f * d);
+        stormBoxes.clear();
+        long now = System.currentTimeMillis();
+        for (Cyclones.Storm st : storms) {
+            // Where the loop starts and where it ends: the symbol and its name move between them.
+            for (long t : new long[]{now - LOOP_SPAN_MS, now}) {
+                double[] at = Cyclones.positionAt(st, t);
+                float x = x(at[1]), y = y(at[0]);
+                float tx = x + 22 * d, ty = y - 14 * d;
+                stormBoxes.add(new android.graphics.RectF(x - 20 * d, y - 20 * d, x + 20 * d, y + 20 * d));
+                stormBoxes.add(new android.graphics.RectF(tx - 10 * d, ty - 16 * d,
+                        tx + text.measureText(stormLabel(st)) + 22 * d, ty + 8 * d));
+            }
+        }
+    }
+
     private void labels(Canvas c, double homeLat, double homeLon, String homeName, long utcMillis, double[][] temps) {
         float d = context.getResources().getDisplayMetrics().density;
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -520,6 +535,7 @@ final class SatelliteMap {
         float hx0 = x(homeLon), hy0 = y(homeLat);
         taken.add(new android.graphics.RectF(hx0 - 12 * d, hy0 - 12 * d, hx0 + 16 * d + text.measureText(homeName) * 1.4f,
                 hy0 + 12 * d));
+        taken.addAll(stormBoxes);
         Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
         pill.setShadowLayer(2.5f * d, 0, 0.8f * d, 0x99000000);
         Paint pillText = new Paint(text);

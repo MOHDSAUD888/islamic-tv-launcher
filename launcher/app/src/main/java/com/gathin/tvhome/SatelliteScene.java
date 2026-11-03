@@ -89,6 +89,11 @@ final class SatelliteScene {
     private List<Cyclones.Storm> storms = new ArrayList<>();
     private String stormKey = "";
     private int position = -1;
+    /** The time of the picture on screen, for where the storms are drawn; 0 before the first. */
+    private long shownSlot;
+    /** The storms' symbols and name labels, in the order of stormList. */
+    private final List<View[]> stormViews = new ArrayList<>();
+    private List<Cyclones.Storm> stormList = new ArrayList<>();
     /** Bumped on every area change (main thread); work for an older area is dropped. */
     private volatile int generation;
     /** The newest area chosen, and the generation the worker last applied with it (worker thread). */
@@ -137,6 +142,8 @@ final class SatelliteScene {
         layersBtn = root.findViewById(R.id.satLayersBtn);
         moveBtn = root.findViewById(R.id.satMoveBtn);
         movePanel = root.findViewById(R.id.satMovePanel);
+        // The glass shows the clouds behind it, white by day: a dark tint keeps the white text readable on them.
+        for (GlassPanel p : new GlassPanel[]{clockCard, forecastCard, liveCard, menuCard, movePanel}) p.setShade(0x8C070B12);
         pad = root.findViewById(R.id.satPad);
         zoomLabel = root.findViewById(R.id.satZoomLabel);
         padHint = root.findViewById(R.id.satPadHint);
@@ -442,6 +449,7 @@ final class SatelliteScene {
             picture = overlays.draw(Cities.visible(area));
             List<Cities.City> places = Cities.visible(area);
             double[][] values = overlays.temperatures(places);
+            map.setStorms(layers.on(SatLayers.STORMS) ? storms : new ArrayList<>());
             names = map.labelLayer(lat, lon, city, now, layers.on(SatLayers.TEMPS) ? values : null);
             handler.post(() -> {
                 if (running && gen == generation) showTemps(places, values, area.contains(lat, lon));
@@ -529,6 +537,9 @@ final class SatelliteScene {
         // Linear and as long as the step: one dissolve ends as the next begins.
         front.animate().alpha(1f).setDuration(restart ? RESTART_MS : STEP_MS).setInterpolator(new LinearInterpolator())
                 .withEndAction(() -> handler.postDelayed(step, newest ? HOLD_MS : 0)).start();
+        shownSlot = slot;
+        // The storms move along their tracks with the pictures, over the same dissolve.
+        moveStorms(slot, restart ? 0 : STEP_MS);
         liveLabel.setText(newest ? "LIVE" : "LOOP");
         liveDot.setVisibility(newest ? View.VISIBLE : View.INVISIBLE);
         time.setText("Satellite  ·  " + clock.format(new Date(slot)));
@@ -539,6 +550,8 @@ final class SatelliteScene {
         for (ObjectAnimator a : spins) a.cancel();
         spins.clear();
         stormLayer.removeAllViews();
+        stormViews.clear();
+        stormList = list;
         float d = ctx.getResources().getDisplayMetrics().density;
         int size = Math.round(36 * d);
         for (int i = 0; i < list.size(); i++) {
@@ -549,12 +562,65 @@ final class SatelliteScene {
             stormLayer.addView(v, new FrameLayout.LayoutParams(size, size));
             v.setTranslationX(at[0] - size / 2f);
             v.setTranslationY(at[1] - size / 2f);
+            // Name and wind in a small dark pill, its left edge in the storm's alert colour.
+            TextView label = new TextView(ctx);
+            label.setText(SatelliteMap.stormLabel(st));
+            label.setTextColor(0xFFFFFFFF);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12.5f * d);
+            label.setTypeface(UiFont.get(ctx, R.string.font_medium));
+            label.setSingleLine(true);
+            label.setGravity(Gravity.CENTER_VERTICAL);
+            label.setPadding(Math.round(12 * d), 0, Math.round(9 * d), 0);
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(0xB3101418);
+            pill.setCornerRadius(10 * d);
+            GradientDrawable chip = new GradientDrawable();
+            chip.setColor(SatelliteMap.alertColor(st.alert));
+            chip.setCornerRadius(2 * d);
+            android.graphics.drawable.LayerDrawable bg = new android.graphics.drawable.LayerDrawable(
+                    new android.graphics.drawable.Drawable[]{pill, chip});
+            bg.setLayerSize(1, Math.round(4 * d), Math.round(20 * d));
+            bg.setLayerGravity(1, Gravity.START | Gravity.CENTER_VERTICAL);
+            label.setBackground(bg);
+            stormLayer.addView(label, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, Math.round(20 * d)));
+            label.setTranslationX(at[0] + 14 * d);
+            label.setTranslationY(at[1] - 28 * d);
+            stormViews.add(new View[]{v, label});
             ObjectAnimator spin = ObjectAnimator.ofFloat(v, View.ROTATION, 0f, -360f);
             spin.setDuration(3500);
             spin.setRepeatCount(ValueAnimator.INFINITE);
             spin.setInterpolator(new LinearInterpolator());
             spin.start();
             spins.add(spin);
+        }
+        moveStorms(shownSlot, 0);
+    }
+
+    /**
+     * Puts each storm where it was at the time of the picture on screen, along its track, moving there over
+     * duration ms (at once when 0), so the symbol keeps to the clouds through the loop.
+     */
+    private void moveStorms(long slot, long duration) {
+        if (slot <= 0) return;
+        float d = ctx.getResources().getDisplayMetrics().density;
+        for (int i = 0; i < stormViews.size() && i < stormList.size(); i++) {
+            double[] p = Cyclones.positionAt(stormList.get(i), slot);
+            float[] xy = map.position(p[0], p[1]);
+            View icon = stormViews.get(i)[0], label = stormViews.get(i)[1];
+            float ix = xy[0] - icon.getLayoutParams().width / 2f, iy = xy[1] - icon.getLayoutParams().height / 2f;
+            float lx = xy[0] + 14 * d, ly = xy[1] - 28 * d;
+            for (View v : new View[]{icon, label}) v.animate().cancel();
+            if (duration <= 0) {
+                icon.setTranslationX(ix);
+                icon.setTranslationY(iy);
+                label.setTranslationX(lx);
+                label.setTranslationY(ly);
+            } else {
+                icon.animate().translationX(ix).translationY(iy).setDuration(duration)
+                        .setInterpolator(new LinearInterpolator()).start();
+                label.animate().translationX(lx).translationY(ly).setDuration(duration)
+                        .setInterpolator(new LinearInterpolator()).start();
+            }
         }
     }
 
