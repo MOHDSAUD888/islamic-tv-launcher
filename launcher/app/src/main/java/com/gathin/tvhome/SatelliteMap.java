@@ -377,6 +377,63 @@ final class SatelliteMap {
             dot.setColor(categoryColor(p.category));
             c.drawCircle(x(p.lon), y(p.lat), (p.forecast ? 3.6f : 4.6f) * d, dot);
         }
+        // The speed and time at each point go on the label layer (labels()), above the wind.
+    }
+
+    /**
+     * Beside each track point on the map, the storm's wind there and when it was (or is forecast to be) there, so
+     * the track reads as its history: a small pill to the left of the point, forecasts dimmer. A pill that would
+     * overlap one already drawn is left out.
+     */
+    private void pointLabels(Canvas c, Cyclones.Storm st, float d) {
+        Paint speed = new Paint(Paint.ANTI_ALIAS_FLAG), when = new Paint(Paint.ANTI_ALIAS_FLAG);
+        try {
+            speed.setTypeface(UiFont.get(context, R.string.font_medium));
+            when.setTypeface(UiFont.get(context, R.string.font_regular));
+        } catch (Exception ignored) {
+            // the system font is fine
+        }
+        speed.setTextSize(10.5f * d);
+        when.setTextSize(9f * d);
+        Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        java.util.List<android.graphics.RectF> drawn = new java.util.ArrayList<>();
+        for (Cyclones.Point p : st.track) {
+            android.graphics.RectF box = pointBox(p, speed, when, d);
+            if (box == null) continue;
+            boolean clash = false;
+            for (android.graphics.RectF r : drawn) clash |= android.graphics.RectF.intersects(r, box);
+            if (clash) continue;
+            drawn.add(box);
+            pill.setColor(p.forecast ? 0x8C101418 : 0xBF101418);
+            c.drawRoundRect(box, 6 * d, 6 * d, pill);
+            speed.setColor(p.forecast ? 0xCCFFFFFF : 0xFFFFFFFF);
+            speed.setColor(blend(categoryColor(p.category), speed.getColor()));
+            when.setColor(p.forecast ? 0x99FFFFFF : 0xB3FFFFFF);
+            c.drawText(p.windKmh + " km/h", box.left + 6 * d, box.top + 12 * d, speed);
+            c.drawText(pointTime(p), box.left + 6 * d, box.top + 23 * d, when);
+        }
+    }
+
+    /** A point's label box, to the left of it, or null when the point is off the map or its wind is not known. */
+    private android.graphics.RectF pointBox(Cyclones.Point p, Paint speed, Paint when, float d) {
+        if (p.windKmh <= 0 || p.utc <= 0 || !area.contains(p.lat, p.lon)) return null;
+        float x = x(p.lon), y = y(p.lat);
+        float w = Math.max(speed.measureText(p.windKmh + " km/h"), when.measureText(pointTime(p))) + 12 * d;
+        return new android.graphics.RectF(x - 10 * d - w, y - 14 * d, x - 10 * d, y + 13 * d);
+    }
+
+    private static String pointTime(Cyclones.Point p) {
+        return (p.forecast ? "≈ " : "") + new java.text.SimpleDateFormat("d MMM, h:mm a", Locale.US).format(new java.util.Date(p.utc));
+    }
+
+    /** The speed text a little towards the strength's colour, still light enough to read. */
+    private static int blend(int tint, int base) {
+        int out = base & 0xFF000000;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int a = (tint >> shift) & 0xFF, b = (base >> shift) & 0xFF;
+            out |= Math.round(b + (a - b) * 0.35f) << shift;
+        }
+        return out;
     }
 
     /** Track dot colours by strength, as storm maps draw them: depression blue, storm yellow, cyclone orange-red. */
@@ -482,6 +539,8 @@ final class SatelliteMap {
 
     /** Where the storms' symbols and name pills are, so labels() keeps the place names off them. */
     private final java.util.List<android.graphics.RectF> stormBoxes = new java.util.ArrayList<>();
+    /** The storms whose track points labels() marks with their speed and time. */
+    private java.util.List<Cyclones.Storm> labelStorms = new java.util.ArrayList<>();
 
     /** The storms drawn on the map now (none when the layer is off), read by the next labelLayer(). */
     void setStorms(java.util.List<Cyclones.Storm> storms) {
@@ -494,6 +553,7 @@ final class SatelliteMap {
         }
         text.setTextSize(12.5f * d);
         stormBoxes.clear();
+        labelStorms = new java.util.ArrayList<>(storms);
         long now = System.currentTimeMillis();
         for (Cyclones.Storm st : storms) {
             // Where the loop starts and where it ends: the symbol and its name move between them.
@@ -504,6 +564,14 @@ final class SatelliteMap {
                 stormBoxes.add(new android.graphics.RectF(x - 20 * d, y - 20 * d, x + 20 * d, y + 20 * d));
                 stormBoxes.add(new android.graphics.RectF(tx - 10 * d, ty - 16 * d,
                         tx + text.measureText(stormLabel(st)) + 22 * d, ty + 8 * d));
+            }
+            // The track points' speed and time pills.
+            Paint speed = new Paint(text), when = new Paint(text);
+            speed.setTextSize(10.5f * d);
+            when.setTextSize(9f * d);
+            for (Cyclones.Point p : st.track) {
+                android.graphics.RectF box = pointBox(p, speed, when, d);
+                if (box != null) stormBoxes.add(box);
             }
         }
     }
@@ -536,6 +604,7 @@ final class SatelliteMap {
         taken.add(new android.graphics.RectF(hx0 - 12 * d, hy0 - 12 * d, hx0 + 16 * d + text.measureText(homeName) * 1.4f,
                 hy0 + 12 * d));
         taken.addAll(stormBoxes);
+        for (Cyclones.Storm st : labelStorms) pointLabels(c, st, d);
         Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
         pill.setShadowLayer(2.5f * d, 0, 0.8f * d, 0x99000000);
         Paint pillText = new Paint(text);

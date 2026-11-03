@@ -31,6 +31,8 @@ final class Cyclones {
         /** Strength on the segment that ends here: TD, TS or HU (as GDACS labels its track lines). */
         String category = "";
         boolean forecast;
+        /** The wind here from the timeline, km/h; 0 when not known. */
+        int windKmh;
     }
 
     static final class Storm {
@@ -203,6 +205,9 @@ final class Cyclones {
             }
         }
         s.track.sort((a, b) -> Long.compare(a.utc, b.utc));
+        if (winds != null && winds.length() > 0) {
+            for (Point pt : s.track) if (pt.utc > 0) pt.windKmh = windAt(winds, pt.utc);
+        }
         // A line's category belongs to the point it ends at.
         for (Point pt : s.track) {
             for (int k = 0; k < lines.size(); k++) {

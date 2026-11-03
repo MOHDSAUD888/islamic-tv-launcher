@@ -15,9 +15,9 @@ import java.util.Random;
  */
 final class WindView extends View {
 
-    private static final int PARTICLES = 1100;
+    private static final int PARTICLES = 2000;
     /** Positions kept per streak: the tail's length in frames. */
-    private static final int TAIL = 18;
+    private static final int TAIL = 12;
     /** Map pixels moved per frame for each km/h of wind. */
     private static final float SPEED = 0.04f;
     private static final int LIFE = 150;
@@ -55,7 +55,7 @@ final class WindView extends View {
             p.setStrokeCap(Paint.Cap.ROUND);
             // The head is thickest and brightest; the tail thins and fades.
             float t = 1f - k / (float) paints.length;
-            p.setStrokeWidth((0.9f + 1.6f * t) * d);
+            p.setStrokeWidth((0.6f + 0.9f * t) * d);
             p.setColor(Math.round(240 * (float) Math.pow(t, 1.5)) << 24 | 0xFFFFFF);
             paints[k] = p;
         }
