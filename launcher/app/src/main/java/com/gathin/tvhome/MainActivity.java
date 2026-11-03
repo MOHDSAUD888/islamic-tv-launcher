@@ -152,6 +152,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private TextView heroName;
     /** The top shelf: heroName, plus the cinematic shelf's "Last opened" line and dock position dots. */
     private View hero;
+    /** The glass weather and satellite cards above the dock's title. */
+    private Dashboard dashboard;
     private TextView heroMeta;
     private LinearLayout heroDots;
     /** Cinematic top shelf (config.xml, cinematic_home): the focused dock app's artwork behind a larger shelf. */
@@ -525,6 +527,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // The hero is now a group (name, and the cinematic lines): without this every fade of the default
         // shelf would render it through an offscreen buffer first, as the glow above notes.
         hero.forceHasOverlappingRendering(false);
+        dashboard = new Dashboard(this, root, root.indexOfChild(hero));
         heroMeta = findViewById(R.id.heroMeta);
         heroDots = findViewById(R.id.heroDots);
         heroArt = findViewById(R.id.heroArt);
@@ -1113,6 +1116,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return;
         }
         restartIdleClock();
+        dashboard.refresh();
         promptsPaused = false;
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
         switch (tileRefresh.onResume(packagesChangedSinceRebuild())) {
@@ -1219,6 +1223,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             glass.setAlpha(0f);
             heroShown = false;
             hero.setAlpha(0f);
+            dashboard.hideNow();
             ambient.setAlpha(0f);
             heroArt.animate().cancel();
             heroArt.setAlpha(0f);
@@ -1939,6 +1944,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         String label = adapter.labelAt(position);
         int color = adapter.ambientColorAt(position);
         float y = dockTopInRoot - 14 * density - 26 * density - hero.getHeight();
+        placeDashboard(y);
         boolean changed = !label.contentEquals(heroName.getText());
         if (cinematic && heroArtAlpha > 0f) showHeroArt(position);
 
@@ -2246,7 +2252,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }).start();
     }
 
+    /** The dashboard in the room between the header and the dock's title at y, while focus is on the dock. */
+    private void placeDashboard(float titleTop) {
+        View header = findViewById(R.id.topButtons);
+        int[] at = new int[2], base = new int[2];
+        header.getLocationInWindow(at);
+        root.getLocationInWindow(base);
+        float top = Math.max(at[1] - base[1] + header.getHeight(),
+                findViewById(R.id.leftBlock).getBottom() + 26 * density);
+        dashboard.place(top, titleTop);
+        dashboard.show(racePanel.getVisibility() != View.VISIBLE);
+    }
+
     private void hideHero() {
+        dashboard.show(false);
         if (!heroShown) return;
         stopAmbientAnimation();
         hero.animate().cancel();

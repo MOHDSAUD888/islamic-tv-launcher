@@ -56,7 +56,7 @@ final class Cyclones {
         try {
             JSONArray all = new JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("json", "[]"));
             for (int i = 0; i < all.length(); i++) out.add(parse(all.getJSONObject(i).getJSONObject("event"),
-                    all.getJSONObject(i).getJSONObject("geometry"), now));
+                    all.getJSONObject(i).getJSONObject("geometry"), all.getJSONObject(i).optJSONArray("winds"), now));
         } catch (Exception e) {
             out.clear();
         }
@@ -80,8 +80,9 @@ final class Cyclones {
                 if (lon < lon0 - 5 || lon > lon1 + 5 || lat < lat0 - 5 || lat > lat1 + 5) continue;
                 String url = p.getJSONObject("url").getString("geometry");
                 JSONObject geometry = new JSONObject(get(url));
-                out.add(parse(ev, geometry, now));
-                keep.put(new JSONObject().put("event", ev).put("geometry", geometry));
+                JSONArray winds = winds(p);
+                out.add(parse(ev, geometry, winds, now));
+                keep.put(new JSONObject().put("event", ev).put("geometry", geometry).put("winds", winds));
             }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("json", keep.toString()).apply();
             return out;
@@ -111,7 +112,50 @@ final class Cyclones {
         return new double[]{s.lat, s.lon};
     }
 
-    private static Storm parse(JSONObject event, JSONObject geometry, long now) throws Exception {
+    /**
+     * The storm's wind at each advisory and forecast point, [[utc ms, km/h], ...] oldest first, from the event's
+     * timeline (GDACS gives it in m/s). Empty when it cannot be had; the event's own figure is then used.
+     */
+    private static JSONArray winds(JSONObject props) {
+        JSONArray out = new JSONArray();
+        try {
+            JSONObject details = new JSONObject(get(props.getJSONObject("url").getString("details")));
+            JSONObject dp = details.has("properties") ? details.getJSONObject("properties") : details;
+            String timeline = dp.getJSONArray("impacts").getJSONObject(0).getJSONObject("resource").getString("timeline");
+            JSONArray items = new JSONObject(get(timeline)).getJSONObject("channel").getJSONArray("item");
+            SimpleDateFormat f = new SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            List<long[]> rows = new ArrayList<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                long utc = f.parse(it.getString("advisory_datetime")).getTime();
+                long kmh = Math.round(it.getDouble("wind_speed") * 3.6);
+                rows.add(new long[]{utc, kmh});
+            }
+            rows.sort((a, b) -> Long.compare(a[0], b[0]));
+            for (long[] r : rows) out.put(new JSONArray().put(r[0]).put(r[1]));
+        } catch (Exception e) {
+            Log.w(TAG, "cyclone timeline failed", e);
+        }
+        return out;
+    }
+
+    /** The wind at this instant, between the timeline's points around it; the nearest end outside them. */
+    private static int windAt(JSONArray winds, long utc) throws Exception {
+        long prevT = 0, prevW = -1;
+        for (int i = 0; i < winds.length(); i++) {
+            long t = winds.getJSONArray(i).getLong(0), w = winds.getJSONArray(i).getLong(1);
+            if (t >= utc) {
+                if (prevW < 0) return (int) w;
+                return (int) Math.round(prevW + (w - prevW) * (utc - prevT) / (double) (t - prevT));
+            }
+            prevT = t;
+            prevW = w;
+        }
+        return (int) prevW;
+    }
+
+    private static Storm parse(JSONObject event, JSONObject geometry, JSONArray winds, long now) throws Exception {
         Storm s = new Storm();
         JSONObject p = event.getJSONObject("properties");
         String name = p.optString("eventname", p.optString("name"));
@@ -119,7 +163,9 @@ final class Cyclones {
         s.name = dash > 0 ? name.substring(0, dash) : name;
         s.alert = p.optString("alertlevel");
         JSONObject sev = p.optJSONObject("severitydata");
-        s.windKmh = sev != null ? (int) Math.round(sev.optDouble("severity", 0)) : 0;
+        // The severity is the strongest the storm has been, not how strong it is now: the timeline says that.
+        s.windKmh = winds != null && winds.length() > 0 ? windAt(winds, now)
+                : sev != null ? (int) Math.round(sev.optDouble("severity", 0)) : 0;
         JSONArray at = event.getJSONObject("geometry").getJSONArray("coordinates");
         s.lon = at.getDouble(0);
         s.lat = at.getDouble(1);

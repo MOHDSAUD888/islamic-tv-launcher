@@ -491,6 +491,8 @@ final class SatelliteScene {
         }
         if (full == null) return;
         Bitmap blur = slot == newest ? LiquidGlass.blur(full) : null;
+        // Home's dashboard shows the newest picture too.
+        if (slot == newest) Dashboard.saveThumb(ctx, full, slot);
         // Half the memory per picture; twelve of them stay in the loop.
         Bitmap small = full.copy(Bitmap.Config.RGB_565, false);
         full.recycle();
@@ -561,7 +563,7 @@ final class SatelliteScene {
         StringBuilder k = new StringBuilder();
         // Not the position: that is moved along the track as time goes on.
         for (Cyclones.Storm s : list) {
-            k.append(s.name).append(s.track.size());
+            k.append(s.name).append(s.track.size()).append(' ').append(s.windKmh);
             if (!s.track.isEmpty()) k.append(s.track.get(s.track.size() - 1).utc);
             k.append(';');
         }

@@ -192,12 +192,14 @@
                     android:layout_height="wrap_content"
                     android:singleLine="true"
                     android:ellipsize="end"
-                    android:layout_marginStart="4dp"
-                    android:textColor="#8CFFFFFF"
-                    android:textSize="12sp"
-                    android:fontFamily="@string/font_medium"
-                    android:letterSpacing="0.22"
-                    android:textAllCaps="true" />
+                    android:layout_marginStart="2dp"
+                    android:layout_marginBottom="2dp"
+                    android:textColor="#E6FFFFFF"
+                    android:textSize="19sp"
+                    android:fontFamily="@string/font_regular"
+                    android:letterSpacing="0.01"
+                    android:shadowColor="#66000000"
+                    android:shadowRadius="6" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -212,7 +214,7 @@
                         android:format12Hour="h:mm"
                         android:format24Hour="HH:mm"
                         android:textColor="#FFFFFFFF"
-                        android:textSize="52sp"
+                        android:textSize="56sp"
                         android:fontFamily="@string/font_light"
                         android:letterSpacing="-0.04"
                         android:includeFontPadding="false" />
@@ -272,14 +274,14 @@
                             android:layout_height="wrap_content"
                             android:singleLine="@bool/date_single_line"
                             android:maxLines="2"
-                            android:lineSpacingExtra="6dp"
+                            android:lineSpacingExtra="2dp"
                             android:ellipsize="end"
                             android:format12Hour="@string/date_format_home"
                             android:format24Hour="@string/date_format_home"
-                            android:textColor="#A6FFFFFF"
-                            android:textSize="14sp"
-                            android:fontFamily="@string/font_regular"
-                            android:letterSpacing="0.14"
+                            android:textColor="#CCFFFFFF"
+                            android:textSize="13sp"
+                            android:fontFamily="@string/font_medium"
+                            android:letterSpacing="0.12"
                             android:textAllCaps="true" />
 
                         <!-- Lunar date ("Lunar 13/9 · Year of the Horse"), shown when lunar_date is on. -->

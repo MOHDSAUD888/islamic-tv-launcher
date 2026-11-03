@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home's glass dashboard (Dashboard): the weather now, the latest satellite picture and the coming hours, in the
+     free space between the clock and the dock's title. Nothing in it takes focus; it is placed and sized in code. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dashboard"
+    android:layout_width="match_parent"
+    android:layout_height="150dp"
+    android:layout_marginStart="66dp"
+    android:layout_marginEnd="66dp"
+    android:alpha="0"
+    android:focusable="false"
+    android:importantForAccessibility="no"
+    android:orientation="horizontal">
+
+    <!-- The weather now. -->
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/dashWeather"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1.15"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="14dp">
+
+        <TextView
+            android:id="@+id/dashCity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="@string/font_medium"
+            android:letterSpacing="0.16"
+            android:singleLine="true"
+            android:textAllCaps="true"
+            android:textColor="#99FFFFFF"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/dashIcon"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/dashTemp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:fontFamily="@string/font_light"
+                android:includeFontPadding="false"
+                android:letterSpacing="-0.03"
+                android:textColor="#FFFFFFFF"
+                android:textSize="42sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/dashText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@string/font_medium"
+                    android:singleLine="true"
+                    android:textColor="#F2FFFFFF"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/dashRange"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:fontFamily="@string/font_regular"
+                    android:singleLine="true"
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/dashDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="@string/font_regular"
+            android:singleLine="true"
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp" />
+    </com.gathin.tvhome.GlassPanel>
+
+    <!-- The latest satellite picture, as the screensaver last drew it, with any storm on it. -->
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/dashSatellite"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="14dp"
+        android:layout_weight="1.25"
+        android:orientation="vertical"
+        android:padding="6dp">
+
+        <FrameLayout
+            android:id="@+id/dashSatFrame"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <ImageView
+                android:id="@+id/dashSatImage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:id="@+id/dashSatLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="8dp"
+                android:background="@drawable/dash_chip"
+                android:fontFamily="@string/font_medium"
+                android:letterSpacing="0.1"
+                android:paddingStart="8dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="3dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFFFF"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/dashStorm"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|start"
+                android:layout_margin="8dp"
+                android:background="@drawable/dash_chip"
+                android:drawablePadding="6dp"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center_vertical"
+                android:paddingStart="6dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="3dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </com.gathin.tvhome.GlassPanel>
+
+    <!-- The coming hours. -->
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/dashHours"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="14dp"
+        android:layout_weight="1.35"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/dashHoursTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="@string/font_medium"
+            android:letterSpacing="0.16"
+            android:singleLine="true"
+            android:text="NEXT HOURS"
+            android:textColor="#99FFFFFF"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:id="@+id/dashHourRow"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal" />
+    </com.gathin.tvhome.GlassPanel>
+</LinearLayout>
