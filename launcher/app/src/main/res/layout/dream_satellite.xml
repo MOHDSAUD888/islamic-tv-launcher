@@ -1,0 +1,380 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Screensaver (SatelliteDream): the live satellite map of the region as an animated loop, Zoom Earth style, with
+     the time and the five-day forecast on liquid glass over Africa (bottom left), leaving India and the sea clear. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF02040B">
+
+    <!-- The map drifts and zooms very slowly (SatelliteDream). Two frames cross-fade as the loop plays; the storm
+         symbols sit in the same holder, so they move with the map. -->
+    <FrameLayout
+        android:id="@+id/satHolder"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <ImageView
+            android:id="@+id/satBack"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:importantForAccessibility="no" />
+
+        <ImageView
+            android:id="@+id/satFront"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:importantForAccessibility="no" />
+
+        <!-- Rain, fires, heat spots, the grid and city temperatures (Overlays), then the wind (WindView). -->
+        <ImageView
+            android:id="@+id/satOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:importantForAccessibility="no" />
+
+        <FrameLayout
+            android:id="@+id/satWind"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- Place names and the home marker (SatelliteMap.labelLayer), above the clouds and the wind. -->
+        <ImageView
+            android:id="@+id/satLabels"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:importantForAccessibility="no" />
+
+        <FrameLayout
+            android:id="@+id/satStorms"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/satLeft"
+        android:layout_width="200dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="18dp"
+        android:layout_marginBottom="18dp"
+        android:orientation="vertical">
+
+        <!-- Time and date on one line, to keep the card low. -->
+        <com.gathin.tvhome.GlassPanel
+            android:id="@+id/satClockCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="7dp">
+
+            <TextClock
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:format12Hour="h:mm"
+                android:format24Hour="HH:mm"
+                android:fontFamily="@string/font_light"
+                android:includeFontPadding="false"
+                android:letterSpacing="-0.02"
+                android:textColor="#FFFFFFFF"
+                android:textSize="28sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:orientation="vertical">
+
+                <TextClock
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="a"
+                    android:format24Hour=""
+                    android:fontFamily="@string/font_medium"
+                    android:letterSpacing="0.08"
+                    android:textAllCaps="true"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="10sp" />
+
+                <TextClock
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="EEE d MMM"
+                    android:format24Hour="EEE d MMM"
+                    android:fontFamily="@string/font_regular"
+                    android:letterSpacing="0.06"
+                    android:textAllCaps="true"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </com.gathin.tvhome.GlassPanel>
+
+        <com.gathin.tvhome.GlassPanel
+            android:id="@+id/satForecast"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:orientation="vertical"
+            android:paddingStart="14dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="6dp">
+
+            <!-- Now, at each place in the area on screen (SatelliteScene.showTemps); a long list turns pages. -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="@string/font_medium"
+                    android:letterSpacing="0.12"
+                    android:text="TEMPERATURE NOW"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="9sp" />
+
+                <TextView
+                    android:id="@+id/satTempsPage"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@string/font_regular"
+                    android:textColor="#99FFFFFF"
+                    android:textSize="9sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/satTemps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="vertical" />
+        </com.gathin.tvhome.GlassPanel>
+    </LinearLayout>
+
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/satLive"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="18dp"
+        android:layout_marginEnd="18dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="18dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="10dp">
+
+        <View
+            android:id="@+id/satLiveDot"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:background="@drawable/status_dot"
+            android:backgroundTint="#FFFF4D4D" />
+
+        <TextView
+            android:id="@+id/satLiveLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:fontFamily="@string/font_medium"
+            android:letterSpacing="0.1"
+            android:text="LIVE"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/satTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:fontFamily="@string/font_regular"
+            android:textColor="#D9FFFFFF"
+            android:textSize="13sp" />
+    </com.gathin.tvhome.GlassPanel>
+
+    <!-- Map Layers (SatelliteScene): a popup over the layers button, opened and switched with the remote. -->
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/satMenu"
+        android:layout_width="185dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="80dp"
+        android:visibility="gone"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="7dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginBottom="4dp"
+            android:fontFamily="@string/font_medium"
+            android:letterSpacing="0.12"
+            android:text="MAP LAYERS"
+            android:textColor="#99FFFFFF"
+            android:textSize="9sp" />
+
+        <LinearLayout
+            android:id="@+id/satMenuRows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </com.gathin.tvhome.GlassPanel>
+
+    <!-- Move & Zoom (SatelliteScene): a popup over its round button with the joystick and the zoom buttons. -->
+    <com.gathin.tvhome.GlassPanel
+        android:id="@+id/satMovePanel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="80dp"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="9dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="@string/font_medium"
+                android:letterSpacing="0.12"
+                android:text="MOVE &amp; ZOOM"
+                android:textColor="#99FFFFFF"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/satZoomLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@string/font_medium"
+                android:textColor="#FFFFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/satZoomHome"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:focusable="true"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center"
+                android:text="India"
+                android:textColor="#FFFFFFFF"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/satZoomOut"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:focusable="true"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="−"
+                android:textColor="#FFFFFFFF"
+                android:textSize="22sp" />
+
+            <com.gathin.tvhome.JoystickView
+                android:id="@+id/satPad"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp" />
+
+            <TextView
+                android:id="@+id/satZoomIn"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:focusable="true"
+                android:fontFamily="@string/font_medium"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="+"
+                android:textColor="#FFFFFFFF"
+                android:textSize="22sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/satPadHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:fontFamily="@string/font_regular"
+            android:textColor="#B3FFFFFF"
+            android:textSize="9sp" />
+    </com.gathin.tvhome.GlassPanel>
+
+    <!-- The round Move & Zoom button, beside the Map Layers one. -->
+    <ImageView
+        android:id="@+id/satMoveBtn"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="74dp"
+        android:layout_marginBottom="28dp"
+        android:contentDescription="Move and zoom"
+        android:focusable="true"
+        android:padding="11dp"
+        android:src="@drawable/ic_move" />
+
+    <!-- The small round Map Layers button: OK opens the popup above it. -->
+    <ImageView
+        android:id="@+id/satLayersBtn"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="20dp"
+        android:layout_marginBottom="28dp"
+        android:contentDescription="Map layers"
+        android:focusable="true"
+        android:padding="11dp"
+        android:src="@drawable/ic_layers" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="20dp"
+        android:layout_marginBottom="8dp"
+        android:fontFamily="@string/font_regular"
+        android:shadowColor="#CC000000"
+        android:shadowRadius="4"
+        android:text="© EUMETSAT · Meteosat-IODC · NASA · GDACS/JTWC · Open-Meteo · GeoNames"
+        android:textColor="#99FFFFFF"
+        android:textSize="10sp" />
+</FrameLayout>

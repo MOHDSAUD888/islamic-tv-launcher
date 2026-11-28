@@ -1,0 +1,547 @@
+package com.gathin.tvhome;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.view.FocusFinder;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The Islamic Home (config.xml, islamic_theme): a screen over the launcher with a side menu, the clock with the Hijri
+ * date, the prayer times with the Qibla, the verse of the day and tiles that open YouTube searches. The apps are
+ * the launcher underneath, reached from "Apps" and left with Back. Focus never leaves this view while it is open.
+ */
+final class IslamicHome extends FrameLayout {
+
+    private static final String YOUTUBE = "com.google.android.youtube.tv";
+    private static final int GOLD = IslamicArt.GOLD, GOLD_DIM = 0x73E8C36A, GLASS = 0xA60C201C;
+
+    private final float d;
+    private final double lat, lon;
+    private final int hijriOffset;
+    private final TextView clock, date, hijri, notice, next, arabic, verse, verseRef, credit;
+    private final LinearLayout[] prayerCol = new LinearLayout[5];
+    private final TextView[] prayerName = new TextView[5], prayerTime = new TextView[5];
+    private final View homeItem;
+    private final TextView azanItem;
+    private final Runnable tick = this::refresh;
+    /** How many verses "Explore More" has moved on from today's. */
+    private int verseShift;
+    /** Which masjid photo (AdhanActivity.PHOTO) is behind the home, -1 before the first. */
+    private int shown = -1;
+
+    IslamicHome(Context ctx, Runnable onApps) {
+        super(ctx);
+        d = getResources().getDisplayMetrics().density;
+        lat = Double.parseDouble(ctx.getString(R.string.latitude));
+        lon = Double.parseDouble(ctx.getString(R.string.longitude));
+        hijriOffset = getResources().getInteger(R.integer.hijri_offset_days);
+        Salah.schedule(ctx);
+        Salah.restoreSleep(ctx);   // left short if the process died before an azan's standby finished
+        setClickable(true);   // touches and clicks stop here, not on the launcher underneath
+
+        // The side menu.
+        LinearLayout side = column();
+        side.setGravity(Gravity.CENTER);
+        side.setBackgroundColor(0x80051510);
+        addView(side, new LayoutParams(dp(96), LayoutParams.MATCH_PARENT));
+        homeItem = menu(side, "Home", () -> { });
+        ((TextView) homeItem).setTextColor(GOLD);
+        menu(side, "Prayers", this::adjustTimes);
+        menu(side, "Apps", () -> {
+            setVisibility(GONE);
+            onApps.run();
+        });
+        menu(side, "Quran", () -> youtube("Quran recitation"));
+        menu(side, "Lectures", () -> youtube("Islamic lectures"));
+        menu(side, "Kids", () -> youtube("Islamic stories for kids"));
+        azanItem = (TextView) menu(side, "", () -> {   // every azan off or on at once; refresh() names the state
+            Salah.setAzanOn(getContext(), !Salah.azanOn(getContext()));
+            refresh();
+            Toast.makeText(getContext(), Salah.azanOn(getContext()) ? "Azan on for every prayer"
+                    : "Azan off for every prayer, until you turn it on", Toast.LENGTH_SHORT).show();
+        });
+        menu(side, "Settings", () -> open(new Intent(Settings.ACTION_SETTINGS)));
+
+        // The clock and the dates.
+        LinearLayout time = column();
+        addView(time, at(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START, 124, 22, 0, 0));
+        clock = text(time, 38, 0xFFFFFFFF, R.string.font_medium);
+        date = text(time, 15, 0xE6FFFFFF, R.string.font_regular);
+        hijri = text(time, 15, GOLD, R.string.font_regular);
+        // Prayer time now, Ramadan's Sehri and Iftar, or Friday: one gold line under the dates, gone otherwise.
+        notice = text(time, 13, 0xFF0A1F1A, R.string.font_medium);
+        notice.setBackground(box(GOLD, 12, 0, 0));
+        notice.setPadding(dp(12), dp(5), dp(12), dp(5));
+        ((LinearLayout.LayoutParams) notice.getLayoutParams()).topMargin = dp(8);
+
+        // The prayer times.
+        LinearLayout prayer = column();
+        prayer.setBackground(box(GLASS, 14, 1.5f, GOLD_DIM));
+        prayer.setPadding(dp(14), dp(10), dp(14), dp(10));
+        addView(prayer, at(dp(440), LayoutParams.WRAP_CONTENT, Gravity.END, 0, 20, 32, 0));
+        text(prayer, 12, GOLD, R.string.font_medium).setText(String.format(Locale.US,
+                "PRAYER TIMES   ·   QIBLA %d° %s", Math.round(qibla()), qibla() > 180 ? "W" : "E"));
+        LinearLayout row = new LinearLayout(ctx);
+        LinearLayout.LayoutParams rowAt = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,
+                LayoutParams.WRAP_CONTENT);
+        rowAt.topMargin = dp(8);
+        prayer.addView(row, rowAt);
+        for (int i = 0; i < 5; i++) {
+            prayerCol[i] = column();
+            prayerCol[i].setGravity(Gravity.CENTER);
+            prayerCol[i].setPadding(0, dp(5), 0, dp(5));
+            row.addView(prayerCol[i], new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            prayerName[i] = text(prayerCol[i], 12, 0xCCFFFFFF, R.string.font_regular);
+            prayerTime[i] = text(prayerCol[i], 14, 0xFFFFFFFF, R.string.font_medium);
+        }
+        next = text(prayer, 13, GOLD, R.string.font_regular);
+        next.setPadding(0, dp(8), 0, 0);
+        ((LinearLayout.LayoutParams) next.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+
+        // The verse of the day, at the foot of the photo.
+        LinearLayout card = column();
+        addView(card, at(dp(480), LayoutParams.WRAP_CONTENT, Gravity.START, 124, 176, 0, 0));
+        TextView title = text(card, 13, GOLD, R.string.font_medium);
+        title.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        title.setText("VERSE OF THE DAY");
+        arabic = text(card, 22, GOLD, R.string.font_regular);
+        arabic.setTypeface(Typeface.SERIF);   // the system's Arabic font fills in for the glyphs
+        arabic.setPadding(0, dp(8), 0, 0);
+        verse = text(card, 17, 0xFFFFFFFF, R.string.font_regular);
+        verse.setPadding(0, dp(6), 0, 0);
+        LinearLayout refRow = new LinearLayout(ctx);
+        refRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams refAt = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT);
+        refAt.topMargin = dp(10);
+        card.addView(refRow, refAt);
+        verseRef = text(refRow, 13, 0xCCFFFFFF, R.string.font_regular);
+        TextView more = text(refRow, 13, 0xFFFFFFFF, R.string.font_medium);
+        more.setText("Explore More");
+        more.setPadding(dp(18), dp(7), dp(18), dp(7));
+        ((LinearLayout.LayoutParams) more.getLayoutParams()).leftMargin = dp(16);
+        focusable(more, box(0x66143D33, 22, 1.5f, GOLD_DIM), GOLD_DIM, () -> {
+            verseShift++;
+            refresh();
+        });
+
+        // The tiles: one row on the plain ground under the photo.
+        LinearLayout tiles = column();
+        tiles.setClipChildren(false);   // a focused tile grows over its row's edge
+        addView(tiles, at(LayoutParams.MATCH_PARENT, dp(168), Gravity.START, 117, 344, 25, 0));
+        LinearLayout shelf = tileRow(tiles);
+        tile(shelf, "Quran Recitation", R.drawable.tile_quran, "Quran recitation");
+        tile(shelf, "Live Makkah", R.drawable.tile_makkah, "Makkah live");
+        tile(shelf, "Islamic Kids Stories", R.drawable.tile_kids, "Islamic stories for kids");
+        tile(shelf, "Documentaries", R.drawable.tile_docs, "Islamic documentaries");
+        tile(shelf, "Duas & Supplications", R.drawable.tile_duas, "Duas and supplications");
+
+        // The photo's credit, as its licence asks, under the tiles.
+        LinearLayout foot = column();
+        addView(foot, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.BOTTOM));
+        ((LayoutParams) foot.getLayoutParams()).setMargins(0, 0, dp(34), dp(10));
+        credit = text(foot, 10, 0xB3FFFFFF, R.string.font_regular);
+        // Words straight on the photo.
+        for (TextView t : new TextView[]{clock, date, hijri, credit, title, arabic, verse, verseRef})
+            t.setShadowLayer(dp(3), 0, dp(1), 0xCC000000);
+    }
+
+    boolean isOpen() {
+        return getVisibility() == VISIBLE;
+    }
+
+    void show() {
+        setVisibility(VISIBLE);
+        homeItem.requestFocus();
+        refresh();
+    }
+
+    /** The launcher underneath asks for focus as it resumes; a key press takes it back. */
+    void holdFocus() {
+        if (!hasFocus()) homeItem.requestFocus();
+    }
+
+    @Override
+    public View focusSearch(View focused, int direction) {
+        View to = FocusFinder.getInstance().findNextFocus(this, focused, direction);
+        return to != null ? to : focused;
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        refresh();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(tick);
+        super.onDetachedFromWindow();
+    }
+
+    /** Fills in everything that follows the clock, and asks to be run again at the next minute. */
+    private void refresh() {
+        removeCallbacks(tick);
+        if (!isAttachedToWindow() || !isOpen()) return;
+        Calendar now = Calendar.getInstance();
+        long ms = now.getTimeInMillis();
+        int offset = now.getTimeZone().getOffset(ms);
+        clock.setText(new SimpleDateFormat("h:mm a", Locale.US).format(new Date(ms)));
+        date.setText(new SimpleDateFormat("EEE, MMM d", Locale.US).format(new Date(ms)));
+        hijri.setText(Dashboard.hijriDate(ms, hijriOffset));
+        String[] v = IslamicArt.verseOn(Math.floorDiv(ms + offset, 86_400_000L) + verseShift);
+        arabic.setText(v[2]);
+        verse.setText("“" + v[0] + "”");
+        verseRef.setText("(" + v[1] + ")");
+
+        double[] day = Salah.day(getContext(), now), p = Salah.five(day);
+        double hour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0;
+        int k = Salah.photo(getContext(), day, hour);
+        if (k != shown) {
+            shown = k;
+            setBackground(backdrop(AdhanActivity.PHOTO[k]));
+            credit.setText(AdhanActivity.CREDIT[k]);
+        }
+        // After Isha the next is tomorrow's Fajr, a day on from today's near enough.
+        int upcoming = Salah.upcoming(p, hour);
+        double wait = (p[upcoming] - hour + 24) % 24;
+        int current = -1;   // a prayer whose time began less than 15 minutes ago
+        for (int i = 0; i < 5; i++) {
+            prayerName[i].setText(Salah.name(i, now));
+            prayerTime[i].setText(Dashboard.clock(p[i]));
+            prayerTime[i].setTextColor(i == upcoming ? GOLD : 0xFFFFFFFF);
+            prayerCol[i].setBackground(i == upcoming ? box(0x33E8C36A, 10, 1.5f, GOLD) : null);
+            if (hour >= p[i] && hour - p[i] < 0.25) current = i;
+        }
+        boolean azan = Salah.azanOn(getContext());
+        next.setText("Next: " + Salah.name(upcoming, now) + " in " + Salah.span(wait) + (azan ? "" : "   ·   Azan off"));
+        azanItem.setText(azan ? "Azan On" : "Azan Off");
+        azanItem.setTextColor(azan ? 0xE6FFFFFF : MonthView.CORAL);
+
+        String note = null;
+        if (current >= 0) {
+            note = "It is time for " + Salah.name(current, now);
+        } else if (Dashboard.hijriMonth(ms, hijriOffset) == 8) {   // Ramadan
+            note = hour < p[0] ? "Sehri ends in " + Salah.span(p[0] - hour)
+                    : hour < p[3] ? "Iftar in " + Salah.span(p[3] - hour) : "Ramadan Mubarak";
+        } else if (now.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) {
+            note = "Jumu'ah Mubarak  ·  read Surah Al-Kahf";
+        }
+        notice.setText(note);
+        notice.setVisibility(note == null ? GONE : VISIBLE);
+        postDelayed(tick, 60_000 - ms % 60_000 + 50);
+    }
+
+    /**
+     * A masjid photo over the top of the home, shaded darker on the left, where the clock and the menu sit on it,
+     * and fading into a plain ground under the tiles.
+     */
+    private Drawable backdrop(int res) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inMutable = true;
+        Bitmap b = BitmapFactory.decodeResource(getResources(), res, o);
+        Paint shade = new Paint();
+        shade.setShader(new LinearGradient(0, 0, b.getWidth() * 0.5f, 0, 0xD90A221C, 0x400A221C,
+                Shader.TileMode.CLAMP));
+        Canvas c = new Canvas(b);
+        c.drawPaint(shade);
+        shade.setShader(new LinearGradient(0, b.getHeight() * 0.42f, 0, b.getHeight() * 0.64f, 0x000A221C, 0xFF0A221C,
+                Shader.TileMode.CLAMP));
+        c.drawPaint(shade);
+        return new BitmapDrawable(getResources(), b);
+    }
+
+    /** Degrees clockwise from north towards the Kaaba, along the great circle. */
+    private double qibla() {
+        double la = Math.toRadians(lat), kaaba = Math.toRadians(21.4225), dl = Math.toRadians(39.8262 - lon);
+        double bearing = Math.toDegrees(Math.atan2(Math.sin(dl),
+                Math.cos(la) * Math.tan(kaaba) - Math.sin(la) * Math.cos(dl)));
+        return (bearing + 360) % 360;
+    }
+
+    /** The masjid's times: Left and Right move a prayer by a minute, OK plays its azan, Back closes. */
+    private void adjustTimes() {
+        Context ctx = getContext();
+        LinearLayout list = column();
+        list.setPadding(dp(24), dp(18), dp(24), dp(20));
+        list.setClipToPadding(false);   // a focused row grows into the padding
+        list.setBackground(box(0xF20C201C, 16, 1.5f, GOLD));
+        text(list, 16, GOLD, R.string.font_medium).setText("MASJID TIMES");
+        text(list, 13, 0xB3FFFFFF, R.string.font_regular).setText("◀ ▶  one minute earlier or later   ·   OK  choose the azan (Tahajjud: its dua)   ·   Back  close");
+        Calendar now = Calendar.getInstance();
+        for (int i = 0; i <= Salah.TAHAJJUD; i++) {
+            int k = i;
+            TextView row = text(list, 18, 0xFFFFFFFF, R.string.font_regular);
+            row.setPadding(dp(16), dp(8), dp(16), dp(8));
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) row.getLayoutParams();
+            lp.width = LayoutParams.MATCH_PARENT;
+            lp.topMargin = dp(i == 0 ? 14 : 4);
+            Runnable show = () -> {
+                int a = Salah.adjust(ctx, k);
+                double[] day = Salah.day(ctx, now);
+                row.setText((k == Salah.TAHAJJUD ? "Tahajjud" : Salah.name(k, now)) + "   ·   "
+                        + Dashboard.clock(k == Salah.TAHAJJUD ? Salah.nextTahajjud(ctx, now) : Salah.five(day)[k])
+                        + "   ·   " + (a > 0 ? "+" : "") + a + " min"
+                        + (k == Salah.TAHAJJUD ? "" : "   ·   " + Salah.azanName(Salah.azan(ctx, k))));
+            };
+            show.run();
+            focusable(row, box(0, 10, 1.5f, 0x33E8C36A), 0x33E8C36A, () -> {
+                if (k == Salah.TAHAJJUD) open(new Intent(ctx, DuaActivity.class));   // its dua, not an azan
+                else chooseAzan(k, show);
+            });
+            row.setOnKeyListener((v, code, e) -> {
+                if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                    Salah.setAdjust(ctx, k, Salah.adjust(ctx, k) + (code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1));
+                    show.run();
+                }
+                return true;
+            });
+        }
+        dialog(list).setOnDismissListener(x -> {
+            Salah.schedule(ctx);
+            refresh();
+        });
+    }
+
+    /** The azans to choose from for prayer k: the built-in one and the Azan folder's. OK chooses it and plays it. */
+    private void chooseAzan(int k, Runnable after) {
+        Context ctx = getContext();
+        String read = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
+        if (ctx.checkSelfPermission(read) != PackageManager.PERMISSION_GRANTED && ctx instanceof Activity) {
+            ((Activity) ctx).requestPermissions(new String[]{read}, 1);
+        }
+        LinearLayout list = column();
+        list.setPadding(dp(24), dp(18), dp(24), dp(20));
+        list.setClipToPadding(false);
+        list.setBackground(box(0xF20C201C, 16, 1.5f, GOLD));
+        text(list, 16, GOLD, R.string.font_medium).setText("AZAN FOR " + Salah.name(k, Calendar.getInstance())
+                .toUpperCase(Locale.US));
+        text(list, 13, 0xB3FFFFFF, R.string.font_regular).setText("OK  choose and listen   ·   Back  close");
+        List<String> paths = new ArrayList<>();
+        paths.add("");
+        for (File f : Salah.azans()) paths.add(f.getPath());
+        String chosen = Salah.azan(ctx, k);
+        Dialog[] dialog = new Dialog[1];
+        list.setMinimumWidth(dp(460));   // room for the longest names, such as "Makkah - Ali Ahmad Mulla 2"
+        TextView[] focus = new TextView[1];
+        for (String path : paths) {
+            TextView row = text(list, 18, path.equals(chosen) ? GOLD : 0xFFFFFFFF, R.string.font_regular);
+            if (path.equals(chosen) || focus[0] == null) focus[0] = row;
+            row.setText(Salah.azanName(path) + (path.equals(chosen) ? "   ✓" : ""));
+            row.setPadding(dp(16), dp(8), dp(16), dp(8));
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) row.getLayoutParams();
+            lp.width = LayoutParams.MATCH_PARENT;
+            lp.topMargin = dp(path.isEmpty() ? 14 : 4);
+            focusable(row, box(0, 10, 1.5f, 0x33E8C36A), 0x33E8C36A, () -> {
+                Salah.setAzan(ctx, k, path);
+                after.run();
+                dialog[0].dismiss();
+                open(new Intent(ctx, AdhanActivity.class).putExtra("prayer", k));
+            });
+        }
+        if (paths.size() == 1) {
+            TextView hint = text(list, 13, 0x99FFFFFF, R.string.font_regular);
+            hint.setText("Copy MP3 files to the Azan folder on the TV to add your own.");
+            hint.setPadding(0, dp(12), 0, 0);
+        }
+        // A long list of azans scrolls, following the focus.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
+        scroll.addView(list);
+        dialog[0] = dialog(scroll);
+        focus[0].post(focus[0]::requestFocus);   // the list opens on the azan already chosen
+    }
+
+    private Dialog dialog(View content) {
+        Dialog dialog = new Dialog(getContext(), android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        dialog.setContentView(content);
+        dialog.getWindow().setBackgroundDrawable(null);
+        dialog.show();
+        return dialog;
+    }
+
+    private void youtube(String query) {
+        Intent search = new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query)));
+        if (getContext().getPackageManager().resolveActivity(search.setPackage(YOUTUBE), 0) == null) {
+            search.setPackage(null);
+        }
+        open(search);
+    }
+
+    private void open(Intent intent) {
+        try {
+            getContext().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(getContext(), "Could not open", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ---- building blocks ----
+
+    private View menu(LinearLayout side, String label, Runnable action) {
+        TextView item = text(side, 14, 0xE6FFFFFF, R.string.font_medium);
+        item.setText(label);
+        item.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(80), dp(46));
+        lp.topMargin = lp.bottomMargin = dp(5);
+        item.setLayoutParams(lp);
+        return focusable(item, box(0, 12, 0, 0), 0, action);
+    }
+
+    private LinearLayout tileRow(LinearLayout tiles) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setClipChildren(false);
+        tiles.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+        return row;
+    }
+
+    private void tile(LinearLayout row, String label, int photo, String query) {
+        TextView tile = new TextView(getContext());
+        tile.setText(label);
+        tile.setTextSize(15);
+        tile.setTextColor(0xFFFFFFFF);
+        tile.setTypeface(UiFont.get(getContext(), R.string.font_medium));
+        tile.setGravity(Gravity.BOTTOM | Gravity.START);
+        tile.setPadding(dp(12), dp(10), dp(12), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
+        lp.setMargins(dp(7), dp(7), dp(7), dp(7));
+        row.addView(tile, lp);
+        tile.setShadowLayer(dp(3), 0, dp(1), 0xE6000000);
+        GradientDrawable border = box(0, 14, 1.5f, GOLD_DIM);
+        focusable(tile, border, GOLD_DIM, () -> youtube(query));
+        tile.setBackground(new LayerDrawable(new Drawable[]{
+                new Photo(BitmapFactory.decodeResource(getResources(), photo)), border}));
+    }
+
+    /** Makes a view take focus and OK: focused, it grows a little and its border turns bright gold. */
+    private View focusable(View v, GradientDrawable bg, int idleStroke, Runnable action) {
+        v.setBackground(bg);
+        v.setFocusable(true);
+        v.setOnClickListener(x -> action.run());
+        v.setOnFocusChangeListener((x, has) -> {
+            bg.setStroke(dp(has ? 3 : 1.5f), has ? GOLD : idleStroke);
+            x.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f).setDuration(140).start();
+        });
+        return v;
+    }
+
+    private GradientDrawable box(int fill, int radiusDp, float strokeDp, int stroke) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), stroke);
+        return g;
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(getContext());
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private TextView text(LinearLayout parent, int sp, int color, int font) {
+        TextView t = new TextView(getContext());
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+        t.setTypeface(UiFont.get(getContext(), font));
+        parent.addView(t, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        return t;
+    }
+
+    private LayoutParams at(int w, int h, int gravity, int left, int top, int right, int bottom) {
+        LayoutParams lp = new LayoutParams(w, h, gravity | Gravity.TOP);
+        lp.setMargins(dp(left), dp(top), dp(right), dp(bottom));
+        return lp;
+    }
+
+    private int dp(float v) {
+        return Math.round(v * d);
+    }
+
+    /** A tile's photo: cropped to fill the tile, with round corners and a dark fade under the label. */
+    private final class Photo extends Drawable {
+        private final Bitmap bitmap;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint fade = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix matrix = new Matrix();
+
+        Photo(Bitmap bitmap) {
+            this.bitmap = bitmap;
+            paint.setShader(new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        protected void onBoundsChange(Rect b) {
+            float scale = Math.max(b.width() / (float) bitmap.getWidth(), b.height() / (float) bitmap.getHeight());
+            matrix.setScale(scale, scale);
+            matrix.postTranslate(b.left + (b.width() - bitmap.getWidth() * scale) / 2,
+                    b.top + (b.height() - bitmap.getHeight() * scale) / 2);
+            paint.getShader().setLocalMatrix(matrix);
+            fade.setShader(new LinearGradient(0, b.top + b.height() * 0.35f, 0, b.bottom,
+                    0x00000000, 0xD9000000, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            Rect b = getBounds();
+            float r = dp(14);
+            c.drawRoundRect(b.left, b.top, b.right, b.bottom, r, r, paint);
+            c.drawRoundRect(b.left, b.top, b.right, b.bottom, r, r, fade);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+}
