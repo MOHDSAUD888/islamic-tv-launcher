@@ -54,7 +54,7 @@ final class WallpaperPlayer {
     private String displayed = "";
     /** wallpaper_captions: the shown picture's name from wallpapers/captions.txt; null when off or there are none. */
     private final TextView caption;
-    private final Map<String, String> names;
+    private Map<String, String> names;
     /** wallpaper_moods: the collection's groups by time of day; empty rotates through all of it. */
     private final Map<String, Set<String>> moods;
     /** config.xml latitude and longitude for the sun's times, and today's {sunrise, sunset} once worked out. */
@@ -180,8 +180,11 @@ final class WallpaperPlayer {
         loading = true;
         decoder.execute(() -> {
             Bitmap bitmap = decode(next);
+            // Read again with each picture: UnsplashFeed rewrites the pictures and their names while Home runs.
+            Map<String, String> fresh = caption == null ? null : WallpaperCaptions.read(next.getParentFile());
             root.post(() -> {
                 loading = false;
+                if (fresh != null && !fresh.isEmpty()) names = fresh;
                 if (closed || !active) {
                     if (bitmap != null) bitmap.recycle();
                     return;
@@ -266,6 +269,8 @@ final class WallpaperPlayer {
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
         root.setBackground(null);
         image.setImageBitmap(bitmap);
+        // The glass dock and pills blur the picture behind them (liquid_glass).
+        LiquidGlass.setBackdrop(bitmap);
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
     }
 

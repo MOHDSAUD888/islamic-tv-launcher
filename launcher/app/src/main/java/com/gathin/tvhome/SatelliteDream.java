@@ -6,6 +6,8 @@ import android.os.Looper;
 import android.service.dreams.DreamService;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 
 /**
  * Screensaver: the Live Satellite view (SatelliteScene), Zoom Earth style. Interactive: the arrows move between the
@@ -43,20 +45,30 @@ public class SatelliteDream extends DreamService {
     public void onDreamingStarted() {
         super.onDreamingStarted();
         BackgroundApps.trim(this);
-        scene.start();
+        if (scene != null) scene.start();
     }
 
     @Override
     public void onDreamingStopped() {
         handler.removeCallbacks(singlePress);
-        scene.stop();
+        // The window can go first (Home pressed), and with it the scene.
+        if (scene != null) scene.stop();
         super.onDreamingStopped();
     }
 
     @Override
     public void onDetachedFromWindow() {
         handler.removeCallbacks(singlePress);
-        if (scene != null) scene.stop();
+        if (scene != null) {
+            scene.release();
+            scene = null;
+        }
+        // Android 11 keeps this service and its window after the screensaver has ended (SatelliteScene.release):
+        // without its views the window that stays behind holds nothing worth the memory. The views are already
+        // detached here, so taking them out draws and animates nothing.
+        Window window = getWindow();
+        View content = window == null ? null : window.getDecorView().findViewById(android.R.id.content);
+        if (content instanceof ViewGroup) ((ViewGroup) content).removeAllViews();
         super.onDetachedFromWindow();
     }
 

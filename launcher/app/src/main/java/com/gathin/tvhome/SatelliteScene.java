@@ -48,6 +48,8 @@ final class SatelliteScene {
      * to flow rather than jump 15 minutes at a time; the newest is held before the loop starts again.
      */
     private static final long STEP_MS = 1200, HOLD_MS = 2500, RESTART_MS = 700;
+    /** How long a zoom may show the stretched old picture while the new area's first picture comes. */
+    private static final long PREVIEW_MAX_MS = 8000;
 
     private final Context ctx;
     private final boolean interactive;
@@ -277,10 +279,38 @@ final class SatelliteScene {
         });
         handler.removeCallbacks(syncTick);
         handler.post(syncTick);
+        handler.removeCallbacks(endPreview);
+        handler.postDelayed(endPreview, PREVIEW_MAX_MS);
+    }
+
+    /**
+     * No picture of the new area yet (the satellite server is slow or failing): stop stretching the old area's
+     * picture, which blurs and misplaces everything, and show the new area's names and layers sharp on the dark map.
+     * Its pictures join the loop when they come.
+     */
+    private final Runnable endPreview = this::endPreview;
+
+    private void endPreview() {
+        if (!awaitingFirst || !running) return;
+        awaitingFirst = false;
+        shown = committed;
+        holder.animate().cancel();
+        holder.setScaleX(1f);
+        holder.setScaleY(1f);
+        holder.setTranslationX(0f);
+        holder.setTranslationY(0f);
+        front.animate().cancel();
+        front.setImageDrawable(null);
+        back.setImageDrawable(null);
+        if (pendingOverlay != null) {
+            pendingOverlay.run();
+            pendingOverlay = null;
+        }
     }
 
     /** The first picture of a new area: the preview stretch ends and the loop starts again from it. */
     private void showFirst(MapArea a, long slot, Bitmap picture) {
+        handler.removeCallbacks(endPreview);
         awaitingFirst = false;
         shown = a;
         holder.animate().cancel();
@@ -402,6 +432,24 @@ final class SatelliteScene {
         worker = null;
     }
 
+    /**
+     * After stop(), for a view that will not start again: lets go of the loop's pictures and the storm symbols.
+     * Android 11 keeps a finished screensaver's window alive in this process (a plain ClockDream too: one more
+     * Activity in `dumpsys meminfo` at every start), and with the pictures still on it each start held 25 MB or
+     * more for good, until the launcher was killed for memory. Main thread.
+     */
+    void release() {
+        stop();
+        for (ImageView v : new ImageView[]{back, front, overlayView, labelView}) v.setImageDrawable(null);
+        // Nothing draws them now: the views above were their only users, and the worker's late posts are dropped.
+        for (Bitmap b : frames.values()) b.recycle();
+        frames.clear();
+        pendingOverlay = null;
+        stormLayer.removeAllViews();
+        stormViews.clear();
+        spins.clear();
+    }
+
     // ---- data ----
 
     /** Fetches what is new (layers, storms, missing pictures newest first, weather), on the worker. */
@@ -412,8 +460,6 @@ final class SatelliteScene {
             SatelliteMap.refreshLatest();
             long now = System.currentTimeMillis();
             long[] want = SatelliteMap.wanted(now);
-            // The newest picture first, so a new area shows soon; then the layers, which show while the rest comes in.
-            if (!map.have(want[0]) && map.fetch(want[0])) composeFrame(want[0], want[0], gen);
             if (gen != generation) return;
             // The rest downloads several at a time, the layers and storms alongside the pictures; drawing stays on
             // this worker, newest picture first, as each download it waits for comes in.
@@ -422,6 +468,11 @@ final class SatelliteScene {
                 r.run();
             }, "satellite-download"));
             try {
+                // The newest picture first, so a new area shows soon; then the layers, which show while the rest comes in.
+                if (!map.have(want[0]) && succeeded(pool.submit(() -> map.fetch(want[0])), gen)) {
+                    composeFrame(want[0], want[0], gen);
+                }
+                if (gen != generation) return;
                 Future<Boolean> layers = pool.submit(() -> overlays.fetch(Cities.coords(Cities.visible(map.area()))));
                 Future<List<Cyclones.Storm>> stormFetch = pool.submit(() -> Cyclones.fetch(ctx, MapArea.LIMIT_LON0,
                         MapArea.LIMIT_LON1, MapArea.LIMIT_LAT0, MapArea.LIMIT_LAT1));
@@ -431,8 +482,10 @@ final class SatelliteScene {
                     else if (map.wantsRain(slot)) pictures.add(pool.submit(() -> map.fetchRain(slot)));
                     else pictures.add(null);
                 }
-                boolean redraw = layers.get();
-                List<Cyclones.Storm> fresh = stormFetch.get();
+                Boolean layersCame = await(layers, gen);
+                boolean redraw = layersCame != null && layersCame;
+                List<Cyclones.Storm> fresh = await(stormFetch, gen);
+                if (gen != generation) return;
                 if (fresh != null && !key(fresh).equals(stormKey)) {
                     storms = fresh;
                     stormKey = key(fresh);
@@ -441,12 +494,11 @@ final class SatelliteScene {
                 if (redraw && gen == generation) showOverlays(gen);
                 for (int i = 0; i < want.length; i++) {
                     if (Thread.currentThread().isInterrupted() || gen != generation) return;
-                    if (succeeded(pictures.get(i))) composeFrame(want[i], want[0], gen);
+                    if (succeeded(pictures.get(i), gen)) composeFrame(want[i], want[0], gen);
                 }
             } catch (InterruptedException e) {
+                // a download that threw is simply missing until the next sync (await gives null)
                 return;
-            } catch (java.util.concurrent.ExecutionException e) {
-                // a download that threw is simply missing until the next sync
             } finally {
                 pool.shutdownNow();
             }
@@ -651,13 +703,29 @@ final class SatelliteScene {
     }
 
     /** Whether a download came in; false when it failed or threw. Waits for it. */
-    private static boolean succeeded(Future<Boolean> download) throws InterruptedException {
-        if (download == null) return false;
-        try {
-            return download.get();
-        } catch (java.util.concurrent.ExecutionException e) {
-            return false;
+    /**
+     * Whether a download came, waiting for it only while the area stays the same: after a zoom the worker moves on
+     * at once (the download ends by itself, into its own area's folder), so the new area's pictures do not wait
+     * behind minutes of the old one's from a slow server.
+     */
+    private boolean succeeded(Future<Boolean> download, int gen) throws InterruptedException {
+        Boolean ok = await(download, gen);
+        return ok != null && ok;
+    }
+
+    /** A download's result, or null when it failed or the owner moved to another area meanwhile. */
+    private <T> T await(Future<T> download, int gen) throws InterruptedException {
+        if (download == null) return null;
+        while (gen == generation) {
+            try {
+                return download.get(300, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException ignored) {
+                // still coming
+            } catch (java.util.concurrent.ExecutionException e) {
+                return null;
+            }
         }
+        return null;
     }
 
     /** What makes two storm lists draw differently: names, positions and track lengths. */

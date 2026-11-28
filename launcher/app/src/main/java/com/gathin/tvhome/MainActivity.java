@@ -106,6 +106,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
     static final String ACTION_LAUNCHER_SETTINGS = "com.gathin.tvhome.action.LAUNCHER_SETTINGS";
     /** Sent by the "library" action word of app_keys: open the App library over Home (needs app_library). */
+/** The Islamic Home over the launcher (islamic_theme), or null. */
+    private IslamicHome islamicHome;
     static final String ACTION_APP_LIBRARY = "com.gathin.tvhome.action.APP_LIBRARY";
     /** The system input switcher, forwarded here by InputsRequestActivity while handle_view_inputs is on. */
     static final String ACTION_VIEW_INPUTS = "com.android.tv.action.VIEW_INPUTS";
@@ -147,6 +149,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private WallpaperPlayer wallpaperPlayer;
     /** config.xml earth_wallpaper: the live Earth behind Home; null when off. */
     private EarthWallpaper earthWallpaper;
+    private UnsplashFeed unsplashFeed;
     private GlassView glass;
     private View ambient;
     private TextView heroName;
@@ -509,6 +512,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         getWindow().setBackgroundDrawable(null);
         wallpaperPlayer = new WallpaperPlayer(this, root, cfg);
         if (getResources().getBoolean(R.bool.earth_wallpaper)) earthWallpaper = new EarthWallpaper(this, root);
+        unsplashFeed = UnsplashFeed.from(this);
         sky = findViewById(R.id.sky);
         sky.setIntensity(cfg.skyIntensity);
         glass = findViewById(R.id.glass);
@@ -528,6 +532,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // shelf would render it through an offscreen buffer first, as the glow above notes.
         hero.forceHasOverlappingRendering(false);
         dashboard = new Dashboard(this, root, root.indexOfChild(hero));
+        if (getResources().getBoolean(R.bool.islamic_theme)) {
+            islamicHome = new IslamicHome(this, () -> grid.requestFocus());
+            root.addView(islamicHome, new android.view.ViewGroup.LayoutParams(-1, -1));
+            islamicHome.show();
+        }
         heroMeta = findViewById(R.id.heroMeta);
         heroDots = findViewById(R.id.heroDots);
         heroArt = findViewById(R.id.heroArt);
@@ -1072,6 +1081,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (openLibraryIfAsked(intent)) return;
         if (openInputsIfAsked(intent)) return;
         if (intent == null || !intent.hasCategory(Intent.CATEGORY_HOME)) return;
+        if (islamicHome != null) islamicHome.show();
         if (gameDay != null && !stopped) gameDay.read();
         grid.scrollToPosition(0);
         lastFocused = 0;
@@ -1155,6 +1165,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         sky.update();
         wallpaperPlayer.start();
         if (earthWallpaper != null) earthWallpaper.start();
+        if (unsplashFeed != null) unsplashFeed.start();
         handler.postDelayed(minuteTick, MINUTE_MS);
         if (festive && lamp != null) {
             lamp.start();
@@ -1331,6 +1342,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         endReorder();   // Home or another app while reordering keeps the order so far
         wallpaperPlayer.stop();
         if (earthWallpaper != null) earthWallpaper.stop();
+        if (unsplashFeed != null) unsplashFeed.stop();
         stopAmbientAnimation();
         hero.animate().cancel();
         ambient.animate().cancel();
@@ -1418,6 +1430,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (openOnStartOnWake) unregisterReceiver(wakeReceiver);
         wallpaperPlayer.close();
         if (earthWallpaper != null) earthWallpaper.close();
+        if (unsplashFeed != null) unsplashFeed.close();
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.unregisterCallback(inputCallback);
@@ -1465,6 +1478,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (resumed && event.getKeyCode() >= 1000 && RemoteKeys.handle(this, event, homeAppKeys.get(event.getKeyCode()),
                 homeHoldAppKeys.get(event.getKeyCode()))) return true;
         if (handleSettingsKey(event)) return true;
+        if (islamicHome != null && islamicHome.isOpen()) {
+            // The Islamic Home is over everything: keys are its own, and Back goes nowhere.
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK || event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) return true;
+            islamicHome.holdFocus();
+            return super.dispatchKeyEvent(event);
+        }
         if (holdOk(event)) return true;
         if (tileMenuEnabled && !reordering && openPopup == null && cardPrompt == null
                 && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
@@ -1794,6 +1813,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (islamicHome != null) {
+            islamicHome.show();   // from the apps, Back is the way to the Islamic Home
+            return;
+        }
         // Home screen: Back goes nowhere, unless back_opens_clock is on.
         if (backOpensClock) startActivity(new Intent(this, ClockActivity.class));
     }
@@ -2224,6 +2247,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     private void showGlowOnly(int position) {
         int color = adapter.ambientColorAt(position);
+        // The dashboard belongs to the dock's shelf: left showing, the rows scrolled up over its cards.
+        dashboard.show(false);
         stopAmbientAnimation();
         hero.animate().cancel();
         ambient.animate().cancel();

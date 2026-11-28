@@ -59,7 +59,8 @@ final class SatelliteMap {
     private final File root;
     private File dir;
     private final int width, height;
-    private MapArea area;
+    /** Read by downloads on other threads, to stop when the owner zooms elsewhere. */
+    private volatile MapArea area;
     /** Whether the pictures show rain (the Rain layer), read when each is composed. */
     private volatile boolean rain;
     /** The satellite layers come as tiles x tiles screen-sized pictures: 2 for India, 1 zoomed in. */
@@ -106,12 +107,17 @@ final class SatelliteMap {
 
     /** The newest picture the server says it has (its scan's start time), or 0 before it has been asked. */
     private static volatile long latest;
+    private static volatile long askedLatest;
 
     /**
      * Asks the server which picture is its newest. A picture is named by when its scan began and is ready some 20 to
      * 30 minutes after; a fixed half hour back put the loop's end up to 45 minutes behind. Blocks (worker).
      */
     static void refreshLatest() {
+        // The server is slow to answer this; asked at most every few minutes, a zoom does not wait behind it.
+        long now = System.currentTimeMillis();
+        if (now - askedLatest < 4 * 60_000L) return;
+        askedLatest = now;
         HttpURLConnection http = null;
         try {
             http = (HttpURLConnection) new URL("https://view.eumetsat.int/geoserver/msg_iodc/wms?service=WMS"
@@ -175,17 +181,34 @@ final class SatelliteMap {
 
     /** Fetches only the rain for a slot already here. True when it came. */
     boolean fetchRain(long slot) {
-        return tiles("msg_iodc:h63", "wet" + slot, slot, false);
+        return tiles(new Spot(area, dir, tiles), "msg_iodc:h63", "wet" + slot, slot, false);
+    }
+
+    /**
+     * The area, folder and tiling a download was started for. A download still running after the owner zoomed
+     * keeps writing into its own area's folder, never into the new one.
+     */
+    private static final class Spot {
+        final MapArea area;
+        final File dir;
+        final int tiles;
+
+        Spot(MapArea area, File dir, int tiles) {
+            this.area = area;
+            this.dir = dir;
+            this.tiles = tiles;
+        }
     }
 
     boolean fetch(long slot) {
+        Spot s = new Spot(area, dir, tiles);
         // The three layers at once: the server answers each slowly, so in turn they took three times as long.
-        Thread ir = new Thread(() -> tiles("msg_iodc:ir108", "ir" + slot, slot, false), "satellite-ir");
+        Thread ir = new Thread(() -> tiles(s, "msg_iodc:ir108", "ir" + slot, slot, false), "satellite-ir");
         // H SAF's rain rate for the same moment (H63: the infrared calibrated by microwave passes), for the Rain layer.
-        Thread wet = rain ? new Thread(() -> tiles("msg_iodc:h63", "wet" + slot, slot, false), "satellite-rain") : null;
+        Thread wet = rain ? new Thread(() -> tiles(s, "msg_iodc:h63", "wet" + slot, slot, false), "satellite-rain") : null;
         ir.start();
         if (wet != null) wet.start();
-        boolean ok = tiles("msg_iodc:rgb_naturalenhncd", "nat" + slot, slot, true);
+        boolean ok = tiles(s, "msg_iodc:rgb_naturalenhncd", "nat" + slot, slot, true);
         try {
             ir.join();
             if (wet != null) wet.join();
@@ -218,17 +241,19 @@ final class SatelliteMap {
      * whole has no holes inside the satellite's view do they replace the cached ones. A real-colour layer is only
      * checked where the sun is up, since it is rightly black at night.
      */
-    private boolean tiles(String layer, String name, long slot, boolean daylightOnly) {
+    private boolean tiles(Spot s, String layer, String name, long slot, boolean daylightOnly) {
         SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:00'Z'", Locale.US);
         iso.setTimeZone(TimeZone.getTimeZone("UTC"));
         String time = iso.format(new Date(slot));
-        double lonStep = area.lonSpan() / tiles, latStep = area.latSpan() / tiles;
-        for (int row = 0; row < tiles; row++) {
-            for (int col = 0; col < tiles; col++) {
-                double west = area.lon0 + col * lonStep, north = area.lat1 - row * latStep;
+        double lonStep = s.area.lonSpan() / s.tiles, latStep = s.area.latSpan() / s.tiles;
+        for (int row = 0; row < s.tiles; row++) {
+            for (int col = 0; col < s.tiles; col++) {
+                // Zoomed elsewhere meanwhile: this area's pictures are no longer wanted.
+                if (s.area != area) return false;
+                double west = s.area.lon0 + col * lonStep, north = s.area.lat1 - row * latStep;
                 String tile = name + ".new_" + row + col + ".jpg";
-                boolean ok = get(layer, time, tile, west, north - latStep, west + lonStep, north)
-                        || get(layer, time, tile, west, north - latStep, west + lonStep, north);
+                boolean ok = get(s, layer, time, tile, west, north - latStep, west + lonStep, north)
+                        || get(s, layer, time, tile, west, north - latStep, west + lonStep, north);
                 if (!ok) return false;
             }
         }
@@ -236,15 +261,15 @@ final class SatelliteMap {
         // download at full size kept the TV short of memory). The rain is transparent where it is dry, and the
         // infrared is near black over hot ground by day, so black there is no sign of a hole.
         boolean dry = !layer.endsWith("rgb_naturalenhncd");
-        int[] px = dry ? new int[0] : preview(name + ".new");
-        if (px == null || !dry && holes(px, daylightOnly ? Earth.sunVector(slot) : null) > 0.01f) {
+        int[] px = dry ? new int[0] : preview(s, name + ".new");
+        if (px == null || !dry && holes(s, px, daylightOnly ? Earth.sunVector(slot) : null) > 0.01f) {
             Log.w(TAG, layer + " at " + time + " has holes; trying an earlier slot");
             return false;
         }
-        for (int row = 0; row < tiles; row++) {
-            for (int col = 0; col < tiles; col++) {
+        for (int row = 0; row < s.tiles; row++) {
+            for (int col = 0; col < s.tiles; col++) {
                 //noinspection ResultOfMethodCallIgnored
-                new File(dir, name + ".new_" + row + col + ".jpg").renameTo(new File(dir, name + "_" + row + col + ".jpg"));
+                new File(s.dir, name + ".new_" + row + col + ".jpg").renameTo(new File(s.dir, name + "_" + row + col + ".jpg"));
             }
         }
         return true;
@@ -254,13 +279,13 @@ final class SatelliteMap {
      * The share of pixels the satellite should see (within ~75° of its point over 45.5°E) that came back black;
      * with sun given, only where the sun is more than ~6° up. 0 when there is nothing to check.
      */
-    private float holes(int[] px, double[] sun) {
+    private float holes(Spot s, int[] px, double[] sun) {
         int seen = 0, black = 0;
         int width = this.width / PREVIEW, height = this.height / PREVIEW;
         for (int y = 0; y < height; y++) {
-            double lat = Math.toRadians(area.lat1 - area.latSpan() * (y + 0.5) / height);
+            double lat = Math.toRadians(s.area.lat1 - s.area.latSpan() * (y + 0.5) / height);
             for (int x = 0; x < width; x++) {
-                double lon = Math.toRadians(area.lon0 + area.lonSpan() * (x + 0.5) / width);
+                double lon = Math.toRadians(s.area.lon0 + s.area.lonSpan() * (x + 0.5) / width);
                 if (Math.cos(lat) * Math.cos(lon - Math.toRadians(45.5)) < 0.3) continue;
                 if (sun != null && Math.cos(lat) * Math.cos(lon) * sun[0] + Math.cos(lat) * Math.sin(lon) * sun[1]
                         + Math.sin(lat) * sun[2] < 0.1) continue;
@@ -272,12 +297,13 @@ final class SatelliteMap {
         return seen == 0 ? 0f : black / (float) seen;
     }
 
-    private boolean get(String layer, String time, String name, double west, double south, double east, double north) {
+    private boolean get(Spot s, String layer, String time, String name, double west, double south, double east,
+            double north) {
         // Zoomed in, ask for the satellite's own resolution: a larger picture is only the server's blocky enlargement.
         // compose() enlarges it smoothly and sharpens the cloud edges instead.
         int w = width, h = height;
         // Not the rain: enlarged smoothly, its bands run together into one blob; the server's own picture keeps them.
-        if (area.zoom > 0 && !layer.endsWith("h63")) {
+        if (s.area.zoom > 0 && !layer.endsWith("h63")) {
             w = (int) Math.max(160, Math.min(width, Math.round((east - west) / NATIVE_DEG)));
             h = Math.round(w * height / (float) width);
         }
@@ -285,7 +311,7 @@ final class SatelliteMap {
                 + "&time=" + time;
         // The rain only comes as PNG, clear where it is dry; BitmapFactory reads it whatever the file is called.
         if (layer.endsWith("h63")) url = url.replace("image/jpeg", "image/png") + "&transparent=true";
-        return download(url, new File(dir, name), layer);
+        return download(url, new File(s.dir, name), layer);
     }
 
     /** One picture into a file, through a .part file so a broken download never looks complete. */
@@ -815,16 +841,16 @@ final class SatelliteMap {
     private static final int PREVIEW = 4;
 
     /** A cached layer at a quarter of the map's size, for the hole check; null when a tile is missing or broken. */
-    private int[] preview(String name) {
-        int w = width / PREVIEW, h = height / PREVIEW, tw = w / tiles, th = h / tiles;
+    private int[] preview(Spot s, String name) {
+        int w = width / PREVIEW, h = height / PREVIEW, tw = w / s.tiles, th = h / s.tiles;
         Bitmap whole = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try {
             Canvas c = new Canvas(whole);
-            for (int row = 0; row < tiles; row++) {
-                for (int col = 0; col < tiles; col++) {
+            for (int row = 0; row < s.tiles; row++) {
+                for (int col = 0; col < s.tiles; col++) {
                     BitmapFactory.Options o = new BitmapFactory.Options();
                     o.inSampleSize = PREVIEW;
-                    Bitmap tile = BitmapFactory.decodeFile(new File(dir, name + "_" + row + col + ".jpg").getPath(), o);
+                    Bitmap tile = BitmapFactory.decodeFile(new File(s.dir, name + "_" + row + col + ".jpg").getPath(), o);
                     if (tile == null) return null;
                     c.drawBitmap(tile, null, new Rect(col * tw, row * th, (col + 1) * tw, (row + 1) * th), null);
                     tile.recycle();

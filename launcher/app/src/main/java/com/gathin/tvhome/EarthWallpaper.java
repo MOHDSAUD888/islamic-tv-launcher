@@ -33,6 +33,8 @@ final class EarthWallpaper {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final int width, height;
     private final double lat, lon;
+    /** islamic_theme: the emerald and gold backdrop (IslamicArt) in the globe's place, drawn once. */
+    private final boolean islamic;
     private Earth.View view;
     private Bitmap current;
     private boolean active, closed, rendering;
@@ -54,6 +56,7 @@ final class EarthWallpaper {
         height = dm.heightPixels;
         lat = parse(context.getString(R.string.latitude), 26.85);
         lon = parse(context.getString(R.string.longitude), 80.95);
+        islamic = context.getResources().getBoolean(R.bool.islamic_theme);
         image = new ImageView(context);
         image.setScaleType(ImageView.ScaleType.FIT_XY);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -94,13 +97,17 @@ final class EarthWallpaper {
     }
 
     private void render() {
-        if (rendering || closed) return;
+        // The pattern never changes: once drawn it stays until release() lets it go.
+        if (rendering || closed || islamic && current != null) return;
         rendering = true;
         long now = System.currentTimeMillis();
         worker.execute(() -> {
             Bitmap frame = null;
             try {
-                if (Earth.load(context)) {
+                if (islamic) {
+                    frame = IslamicArt.wallpaper(width, height);
+                    shade(frame);
+                } else if (Earth.load(context)) {
                     // A globe 1.25 screens tall, centred low on the right, turned so the home city sits in its
                     // visible upper half.
                     int size = Math.round(height * 1.25f);

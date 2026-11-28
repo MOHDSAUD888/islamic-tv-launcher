@@ -38,4 +38,11 @@ public class SatelliteActivity extends Activity {
         scene.stop();
         super.onStop();
     }
+
+    @Override
+    protected void onDestroy() {
+        // The loop's pictures go now rather than at the next collection: about 22 MB on a TV with little to spare.
+        if (scene != null) scene.release();
+        super.onDestroy();
+    }
 }
