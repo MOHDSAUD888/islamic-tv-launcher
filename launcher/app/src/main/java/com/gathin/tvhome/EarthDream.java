@@ -90,8 +90,8 @@ public class EarthDream extends DreamService {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         width = dm.widthPixels;
         height = dm.heightPixels;
-        lat = parse(getString(R.string.latitude), 26.85);
-        lon = parse(getString(R.string.longitude), 80.95);
+        lat = parse(getString(R.string.latitude), 21.42);
+        lon = parse(getString(R.string.longitude), 39.83);
         city = getString(R.string.weather_city);
         place.setText(city);
         Weather.Now cached = Weather.cached(this);

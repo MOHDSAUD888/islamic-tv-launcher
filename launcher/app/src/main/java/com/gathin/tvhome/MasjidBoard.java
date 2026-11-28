@@ -148,7 +148,8 @@ final class MasjidBoard extends FrameLayout {
         by.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 Gravity.START | Gravity.BOTTOM));
         ((LayoutParams) by.getLayoutParams()).setMargins(dp(16), 0, 0, dp(6));
-        text(by, 16, GOLD, R.string.font_regular).setText("by " + ctx.getString(R.string.greeting_name).trim());
+        String name = ctx.getString(R.string.greeting_name).trim();
+        if (!name.isEmpty()) text(by, 16, GOLD, R.string.font_regular).setText("by " + name);
 
         LinearLayout cards = row(board);
         LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) cards.getLayoutParams();

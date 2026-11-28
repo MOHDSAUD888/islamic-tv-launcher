@@ -54,8 +54,8 @@ final class EarthWallpaper {
         DisplayMetrics dm = context.getResources().getDisplayMetrics();
         width = dm.widthPixels;
         height = dm.heightPixels;
-        lat = parse(context.getString(R.string.latitude), 26.85);
-        lon = parse(context.getString(R.string.longitude), 80.95);
+        lat = parse(context.getString(R.string.latitude), 21.42);
+        lon = parse(context.getString(R.string.longitude), 39.83);
         islamic = context.getResources().getBoolean(R.bool.islamic_theme);
         image = new ImageView(context);
         image.setScaleType(ImageView.ScaleType.FIT_XY);

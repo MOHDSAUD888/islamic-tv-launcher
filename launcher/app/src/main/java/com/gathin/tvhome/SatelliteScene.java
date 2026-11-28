@@ -161,8 +161,8 @@ final class SatelliteScene {
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         width = dm.widthPixels;
         height = dm.heightPixels;
-        lat = parse(ctx.getString(R.string.latitude), 26.85);
-        lon = parse(ctx.getString(R.string.longitude), 80.95);
+        lat = parse(ctx.getString(R.string.latitude), 21.42);
+        lon = parse(ctx.getString(R.string.longitude), 39.83);
         city = ctx.getString(R.string.weather_city);
         target = shown = MapArea.saved(ctx);
         map = new SatelliteMap(ctx, width, height, target);
