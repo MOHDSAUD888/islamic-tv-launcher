@@ -106,6 +106,20 @@ final class MasjidBoard extends FrameLayout {
         azanOff = text(arch, 12, MonthView.CORAL, R.string.font_medium);   // Home's Azan switch is off
         azanOff.setText("Azan off");
         azanOff.setPadding(0, dp(6), 0, 0);
+        // The maker's name at the foot of the mihrab, a quiet echo of NEXT PRAYER at its top: maker_name in config.xml.
+        String maker = ctx.getString(R.string.maker_name).trim();
+        if (!maker.isEmpty()) {
+            arch.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1f));   // pushes it to the bottom
+            View rule = new View(ctx);
+            rule.setBackgroundColor(0x66E8C36A);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), Math.max(1, dp(1)));
+            lp.bottomMargin = dp(6);
+            arch.addView(rule, lp);
+            TextView made = text(arch, 10, 0xB3E8C36A, R.string.font_medium);
+            made.setText("MADE BY " + maker.toUpperCase(Locale.US));
+            made.setLetterSpacing(0.12f);
+            made.setPadding(0, 0, 0, dp(14));
+        }
 
         LinearLayout right = column(top);
         right.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
@@ -142,14 +156,6 @@ final class MasjidBoard extends FrameLayout {
                 Gravity.END | Gravity.BOTTOM));
         ((LayoutParams) foot.getLayoutParams()).setMargins(0, 0, dp(16), dp(6));
         credit = text(foot, 10, 0x99FFFFFF, R.string.font_regular);
-
-        // The maker's name, bottom left: greeting_name in config.xml.
-        LinearLayout by = column(this);
-        by.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                Gravity.START | Gravity.BOTTOM));
-        ((LayoutParams) by.getLayoutParams()).setMargins(dp(16), 0, 0, dp(6));
-        String name = ctx.getString(R.string.greeting_name).trim();
-        if (!name.isEmpty()) text(by, 16, GOLD, R.string.font_regular).setText("by " + name);
 
         LinearLayout cards = row(board);
         LinearLayout.LayoutParams at = (LinearLayout.LayoutParams) cards.getLayoutParams();

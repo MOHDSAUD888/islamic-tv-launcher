@@ -30,7 +30,7 @@ at Asr, and so on. A banner says when it is time for a prayer, Jumu'ah or Sehri 
 
 The board in the picture at the top comes on after a minute without use. The left column has a large live clock
 with seconds and the Gregorian and Hijri dates. The middle column shows the next prayer inside a mihrab arch,
-with a countdown to the second. The right column has a month calendar with Islamic occasions (gold) and Indian
+with a countdown to the second and the maker's name at the foot of the arch. The right column has a month calendar with Islamic occasions (gold) and Indian
 holidays (coral), and the next three coming up. Along the bottom is a card for every prayer, including Tahajjud
 and Sunrise, with its rakat (Sunnah, Farz, Nafl, Witr, Hanafi). Each card has its own animated scene drawn in
 code: a dawn glow, the noon sun, birds at Asr, a sunset, a swinging lantern at Isha, a moon at Tahajjud. The board
@@ -119,7 +119,8 @@ Edit `launcher/app/src/main/res/values/config.xml` before you build:
 | `latitude`, `longitude` | Your location, for prayer times and the Qibla (the default is Makkah) |
 | `asr_shadow_factor` | `2` for Hanafi Asr, `1` for Shafi'i, Maliki and Hanbali |
 | `hijri_offset_days` | Days added to the Umm al-Qura date where the moon is sighted later (India: `-1`) |
-| `greeting_name` | Your name, shown on the home screen and as "by …" on the masjid board; empty shows neither |
+| `greeting_name` | Your name, shown on the home screen; empty shows none |
+| `maker_name` | The name in "MADE BY …" at the foot of the masjid board's mihrab; empty hides it |
 | `weather_city` | The city name shown with the weather |
 | `islamic_theme` | `true` for everything above; `false` gives the plain cleanyourtv launcher |
 
