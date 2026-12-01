@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Environment;
 import android.provider.Settings;
 
@@ -221,7 +222,14 @@ final class Salah {
         PendingIntent pi = PendingIntent.getBroadcast(ctx, 0, fire,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         // "at" stays in Waqt's time; the alarm is on Android's clock, moved by however far that one is off.
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + Waqt.behind(ctx), pi);
+        long when = next + Waqt.behind(ctx);
+        // Android 12 and later allow exact alarms only with the permission (USE_EXACT_ALARM in the manifest); should a
+        // TV still refuse it, a plain alarm, a few minutes late at worst, beats a crash and no azan at all.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
+        } else {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
+        }
     }
 
     /**

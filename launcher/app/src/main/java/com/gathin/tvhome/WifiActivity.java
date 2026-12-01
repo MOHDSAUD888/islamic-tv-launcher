@@ -255,6 +255,7 @@ public class WifiActivity extends Activity {
     private String privateDns(LinkProperties lp) {
         String mode = Settings.Global.getString(getContentResolver(), "private_dns_mode");
         if ("off".equals(mode)) return "Off";
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return mode == null ? "Off" : mode;   // Android 8: no Private DNS
         String host = lp != null ? lp.getPrivateDnsServerName() : null;
         if (host != null) return host + (lp.isPrivateDnsActive() ? "  ·  active" : "  ·  not reachable");
         return lp != null && lp.isPrivateDnsActive() ? "Automatic  ·  active" : "Automatic";

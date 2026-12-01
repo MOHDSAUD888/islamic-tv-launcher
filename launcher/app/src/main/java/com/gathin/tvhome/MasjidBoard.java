@@ -22,9 +22,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The screensaver for islamic_theme (ClockDream), as the prayer board of a masjid: a live clock with seconds, the
- * Gregorian and Hijri dates, the countdown to the next prayer, and a row of Tahajjud, the five prayers and sunrise
- * with the next one in gold. Ticks once a second while attached.
+ * The screensaver for islamic_theme (ClockDream), as the prayer board of a masjid: in a mihrab a live clock with
+ * seconds, the Gregorian and Hijri dates and the countdown to the next prayer; the nearest masjids on its left and the
+ * month on its right; and a row of Tahajjud, the five prayers and sunrise with the next one in gold. Ticks once a
+ * second while attached.
  */
 final class MasjidBoard extends FrameLayout {
 
@@ -38,8 +39,12 @@ final class MasjidBoard extends FrameLayout {
     private final float d;
     private final int hijriOffset;
     private final LinearLayout board;
-    private final TextView clock, seconds, ampm, date, hijri, festival, nextArabic, nextName, nextTime, countdown,
-            monthName, hijriMonth, credit, azanOff;
+    private final TextView clock, seconds, ampm, date, hijri, nextArabic, nextName, nextTime, countdown,
+            monthName, hijriMonth, credit, azanOff, masjidStatus;
+    private final LinearLayout near;
+    private final TextView[] masjidName = new TextView[NearbyMasjids.SHOW], masjidDist = new TextView[NearbyMasjids.SHOW];
+    /** Today's occasion, shown in the date's place; null on other days. */
+    private String occasion;
     private final MonthView month;
     private final TextView[] eventDot = new TextView[3], eventName = new TextView[3], eventWhen = new TextView[3];
     private final LinearLayout[] card = new LinearLayout[ROW.length];
@@ -63,7 +68,7 @@ final class MasjidBoard extends FrameLayout {
         board.setGravity(Gravity.CENTER_HORIZONTAL);
         board.setPadding(dp(36), dp(16), dp(36), 0);
 
-        // Three columns: the clock and the dates, the next prayer in a mihrab, the month and its occasions.
+        // Three columns: the masjids nearby, the mihrab with the one clock and the next prayer, the month.
         LinearLayout top = row(board);
         LinearLayout.LayoutParams topAt = (LinearLayout.LayoutParams) top.getLayoutParams();
         topAt.width = LayoutParams.MATCH_PARENT;
@@ -71,41 +76,69 @@ final class MasjidBoard extends FrameLayout {
 
         LinearLayout left = column(top);
         left.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
-        left.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout time = row(left);
-        time.setGravity(Gravity.BOTTOM);
-        clock = text(time, 80, 0xFFFFFFFF, R.string.font_light);
-        seconds = text(time, 30, GOLD, R.string.font_regular);
-        seconds.setPadding(dp(5), 0, 0, dp(10));
-        ampm = text(time, 20, 0xB3FFFFFF, R.string.font_medium);
-        ampm.setPadding(dp(8), 0, 0, dp(13));
-        date = text(left, 19, 0xE6FFFFFF, R.string.font_regular);
-        hijri = text(left, 19, GOLD, R.string.font_regular);
-        hijri.setPadding(0, dp(6), 0, 0);
-        festival = text(left, 14, 0xFF0B1733, R.string.font_medium);   // today's occasion; gone on other days
-        festival.setShadowLayer(0, 0, 0, 0);
-        festival.setBackground(box(GOLD, 12, GOLD));
-        festival.setPadding(dp(12), dp(5), dp(12), dp(5));
-        ((LinearLayout.LayoutParams) festival.getLayoutParams()).topMargin = dp(14);
+        left.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        near = column(left);
+        near.setLayoutParams(new LinearLayout.LayoutParams(dp(260), LayoutParams.WRAP_CONTENT));
+        near.setBackground(box(0xB30B1733, 16, 0x73E8C36A));
+        near.setPadding(dp(14), dp(12), dp(14), dp(12));
+        text(near, 15, GOLD, R.string.font_medium).setText("NEARBY MASJIDS");
+        TextView how = text(near, 11, 0x99FFFFFF, R.string.font_regular);
+        how.setText("Nearest first  ·  as the crow flies");
+        how.setPadding(0, dp(2), 0, dp(4));
+        masjidStatus = text(near, 12, 0xB3FFFFFF, R.string.font_regular);
+        masjidStatus.setPadding(0, dp(10), 0, 0);
+        for (int i = 0; i < masjidName.length; i++) {
+            LinearLayout line = row(near);
+            line.setLayoutParams(new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setMinimumHeight(dp(20));
+            TextView n = text(line, 11, GOLD, R.string.font_medium);
+            n.setText(String.valueOf(i + 1));
+            n.setLayoutParams(new LinearLayout.LayoutParams(dp(20), LayoutParams.WRAP_CONTENT));
+            masjidName[i] = text(line, 12, 0xE6FFFFFF, R.string.font_regular);
+            masjidName[i].setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            masjidName[i].setSingleLine(true);
+            masjidName[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
+            masjidDist[i] = text(line, 11, 0x99FFFFFF, R.string.font_regular);
+            masjidDist[i].setPadding(dp(8), 0, 0, 0);
+        }
 
+        // The one clock, in the mihrab: the time and the two dates, then under a gold rule the next prayer.
         LinearLayout arch = column(top);
         arch.setLayoutParams(new LinearLayout.LayoutParams(dp(250), LayoutParams.MATCH_PARENT));
         arch.setGravity(Gravity.CENTER_HORIZONTAL);
         arch.setBackground(new Mihrab(d));
-        arch.setPadding(0, dp(74), 0, 0);
-        text(arch, 12, GOLD, R.string.font_medium).setText("NEXT PRAYER");
-        nextArabic = text(arch, 26, GOLD, R.string.font_regular);
-        nextArabic.setPadding(0, dp(8), 0, 0);
-        nextName = text(arch, 22, 0xFFFFFFFF, R.string.font_medium);
-        nextName.setPadding(0, dp(2), 0, 0);
-        nextTime = text(arch, 36, 0xFFFFFFFF, R.string.font_medium);
-        nextTime.setPadding(0, dp(8), 0, 0);
-        countdown = text(arch, 26, GOLD, R.string.font_medium);
-        countdown.setPadding(0, dp(6), 0, dp(2));
-        text(arch, 12, 0x99FFFFFF, R.string.font_regular).setText("Time remaining");
-        azanOff = text(arch, 12, MonthView.CORAL, R.string.font_medium);   // Home's Azan switch is off
-        azanOff.setText("Azan off");
-        azanOff.setPadding(0, dp(6), 0, 0);
+        arch.setPadding(0, dp(62), 0, 0);
+        LinearLayout time = row(arch);
+        time.setGravity(Gravity.BOTTOM);
+        clock = text(time, 46, 0xFFFFFFFF, R.string.font_light);
+        seconds = text(time, 20, GOLD, R.string.font_regular);
+        seconds.setPadding(dp(4), 0, 0, dp(6));
+        ampm = text(time, 13, 0xB3FFFFFF, R.string.font_medium);
+        ampm.setPadding(dp(5), 0, 0, dp(8));
+        date = text(arch, 13, 0xE6FFFFFF, R.string.font_regular);   // or, on an occasion, it in a gold chip
+        date.setPadding(dp(8), dp(2), dp(8), dp(1));
+        hijri = text(arch, 13, GOLD, R.string.font_regular);
+        hijri.setPadding(0, dp(3), 0, 0);
+        View divider = new View(ctx);
+        divider.setBackgroundColor(0x66E8C36A);
+        LinearLayout.LayoutParams dividerAt = new LinearLayout.LayoutParams(dp(64), Math.max(1, dp(1)));
+        dividerAt.setMargins(0, dp(7), 0, dp(6));
+        arch.addView(divider, dividerAt);
+        LinearLayout label = row(arch);
+        text(label, 11, GOLD, R.string.font_medium).setText("NEXT PRAYER");
+        azanOff = text(label, 11, MonthView.CORAL, R.string.font_medium);   // Home's Azan switch is off
+        azanOff.setText("  ·  AZAN OFF");
+        LinearLayout who = row(arch);
+        who.setGravity(Gravity.CENTER_VERTICAL);
+        who.setPadding(0, dp(5), 0, 0);
+        nextName = text(who, 18, 0xFFFFFFFF, R.string.font_medium);
+        nextArabic = text(who, 18, GOLD, R.string.font_regular);
+        nextArabic.setPadding(dp(8), 0, 0, 0);
+        nextTime = text(arch, 24, 0xFFFFFFFF, R.string.font_medium);
+        nextTime.setPadding(0, dp(3), 0, 0);
+        countdown = text(arch, 18, GOLD, R.string.font_medium);
+        countdown.setPadding(0, dp(2), 0, 0);
         // The maker's name at the foot of the mihrab, a quiet echo of NEXT PRAYER at its top: maker_name in config.xml.
         String maker = ctx.getString(R.string.maker_name).trim();
         if (!maker.isEmpty()) {
@@ -118,7 +151,7 @@ final class MasjidBoard extends FrameLayout {
             TextView made = text(arch, 10, 0xB3E8C36A, R.string.font_medium);
             made.setText("MADE BY " + maker.toUpperCase(Locale.US));
             made.setLetterSpacing(0.12f);
-            made.setPadding(0, 0, 0, dp(14));
+            made.setPadding(0, 0, 0, dp(12));
         }
 
         LinearLayout right = column(top);
@@ -149,6 +182,12 @@ final class MasjidBoard extends FrameLayout {
             eventName[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
             eventWhen[i] = text(line, 11, 0x99FFFFFF, R.string.font_regular);
         }
+        // The masjids' box as tall as the calendar beside the mihrab's other side.
+        cal.addOnLayoutChangeListener((v, l, t, r, b, l0, t0, r0, b0) -> {
+            if (near.getLayoutParams().height == b - t) return;
+            near.getLayoutParams().height = b - t;
+            near.post(near::requestLayout);
+        });
 
         // The photo's credit, as its licence asks.
         LinearLayout foot = column(this);
@@ -201,12 +240,13 @@ final class MasjidBoard extends FrameLayout {
         long now = SystemClock.uptimeMillis();
         float p = 0.5f + 0.5f * (float) Math.sin(now * 2 * Math.PI / 2400);
         for (GradientDrawable g : pill) g.setAlpha(Math.round(110 + 145 * p));
-        postDelayed(glow, 132 - now % 132);   // every other scene frame: the slow breath needs no more
+        postOnAnimationDelayed(glow, onSceneFrame(now + 2 * PrayerScene.STEP - 1));   // every other scene frame
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        showMasjids();
         refresh();
         glow();
     }
@@ -225,7 +265,12 @@ final class MasjidBoard extends FrameLayout {
             clock.setText("--:--");
             seconds.setText(null);
             ampm.setText(null);
-            date.setText("Time not set  ·  checking the internet");
+            showDate("Time not set");
+            hijri.setText("Checking the internet");
+            nextName.setText(null);
+            nextArabic.setText(null);
+            nextTime.setText("--:--");
+            countdown.setText(null);
             lastMinute = lastDay = -1;
             Waqt.checkIfDue(getContext(), null);
             postDelayed(tick, 2000);
@@ -241,7 +286,6 @@ final class MasjidBoard extends FrameLayout {
             lastMinute = minute;
             Context app = getContext().getApplicationContext();
             Waqt.checkIfDue(app, () -> Salah.schedule(app));   // the internet's check every few hours
-            date.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.US).format(at));
             hijri.setText(Dashboard.hijriDate(ms, hijriOffset));
             // The switch is on Home, so it cannot change while the board shows: a check a minute is plenty.
             azanOff.setVisibility(Salah.azanOn(getContext()) ? GONE : VISIBLE);
@@ -261,9 +305,12 @@ final class MasjidBoard extends FrameLayout {
                     eventWhen[i].setText(e[2]);
                 }
                 boolean on = !soon.isEmpty() && "Today".equals(soon.get(0)[2]);
-                festival.setText(on ? "Today  ·  " + soon.get(0)[1] : null);
-                festival.setVisibility(on ? VISIBLE : GONE);
+                occasion = on ? soon.get(0)[1] : null;
+                showMasjids();
+            } else if (minute % 5 == 0) {   // a failed fetch is tried again: 5 minutes, then hourly
+                showMasjids();
             }
+            showDate(new SimpleDateFormat("EEEE, d MMMM", Locale.US).format(at));
         }
 
         double[] day = Salah.day(getContext(), now);
@@ -299,8 +346,51 @@ final class MasjidBoard extends FrameLayout {
         nextName.setText(cardName[next].getText());
         nextTime.setText(cardTime[next].getText());
         int s = (int) Math.round(wait * 3600);
-        countdown.setText(String.format(Locale.US, "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60));
-        postDelayed(tick, 1000 - ms % 1000 + 20);
+        countdown.setText(String.format(Locale.US, "in %02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60));
+        // The next second, shown in the scenes' frame that follows it rather than in a frame of its own.
+        postOnAnimationDelayed(tick, onSceneFrame(SystemClock.uptimeMillis() + 1000 - ms % 1000));
+    }
+
+    /** The date, or on an occasion "Today · Eid al-Fitr" in a gold chip in its place: the calendar shows the date. */
+    private void showDate(String day) {
+        boolean chip = occasion != null && Waqt.known(getContext());
+        date.setText(chip ? "Today  ·  " + occasion : day);
+        date.setTextColor(chip ? 0xFF0B1733 : 0xE6FFFFFF);
+        date.setShadowLayer(chip ? 0 : dp(3), 0, chip ? 0 : dp(1), 0xCC000000);
+        date.setBackground(chip ? box(GOLD, 10, GOLD) : null);
+    }
+
+    /** The nearest masjids, nearest first; NearbyMasjids fetches the list once and calls back when it has it. */
+    private void showMasjids() {
+        List<NearbyMasjids.Masjid> list = NearbyMasjids.nearest(getContext(), () -> {
+            if (isAttachedToWindow()) showMasjids();
+        });
+        int n = list == null ? 0 : list.size();
+        masjidStatus.setVisibility(n == 0 ? VISIBLE : GONE);
+        if (list == null) {
+            masjidStatus.setText(NearbyMasjids.busy() ? "Looking for masjids nearby…"
+                    : "Shows once the internet is on");
+        } else if (n == 0) {
+            masjidStatus.setText("No masjid on the map within 5 km");
+        }
+        for (int i = 0; i < masjidName.length; i++) {
+            ((View) masjidName[i].getParent()).setVisibility(i < n ? VISIBLE : INVISIBLE);   // keeps the rows at the top
+            if (i >= n) continue;
+            NearbyMasjids.Masjid m = list.get(i);
+            masjidName[i].setText(m.name);
+            masjidName[i].setTextColor(i == 0 ? GOLD : 0xE6FFFFFF);   // the nearest in gold
+            masjidDist[i].setText(NearbyMasjids.distance(m.metres));
+        }
+    }
+
+    /**
+     * The delay to give postOnAnimationDelayed for the first scene frame at or after uptime due. The scenes ask for
+     * their frames with scheduleSelf on a grid of PrayerScene.STEP, which View.scheduleDrawable hands Choreographer
+     * 10 ms early (its frame delay); asked the same way, a change joins their redraw instead of costing one more.
+     */
+    private static long onSceneFrame(long due) {
+        long at = (due + PrayerScene.STEP - 1) / PrayerScene.STEP * PrayerScene.STEP;
+        return Math.max(0, at - SystemClock.uptimeMillis() - 10);
     }
 
     /** The masjid photo of the hour under its navy veil, so the board shows the day by day and the night by night. */

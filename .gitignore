@@ -21,3 +21,6 @@ bench-results/
 *.aab
 launcher/hs_err_pid*.log
 launcher/replay_pid*.log
+
+# The masjid board's exact home location (NearbyMasjids): local only, never committed.
+launcher/app/src/main/res/values/home.xml

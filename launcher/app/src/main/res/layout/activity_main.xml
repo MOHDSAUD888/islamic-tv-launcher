@@ -342,6 +342,14 @@
                     android:drawableStart="@drawable/ic_globe"
                     android:nextFocusDown="@+id/grid" />
 
+                <!-- Ends the apps left in the background and empties the launcher's caches (BackgroundApps.clean). -->
+                <TextView
+                    android:id="@+id/btnClean"
+                    style="@style/TopButton"
+                    android:text="Clean"
+                    android:drawableStart="@drawable/ic_clean"
+                    android:nextFocusDown="@+id/grid" />
+
                 <TextView
                     android:id="@+id/btnInputs"
                     style="@style/TopButton"
