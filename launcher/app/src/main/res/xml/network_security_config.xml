@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Waqt reads the time from these pages' Date header over plain HTTP: after a power cut the TV's clock says 2018,
+     and HTTPS certificates fail on it. Everything else stays HTTPS only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">clients3.google.com</domain>
+        <domain includeSubdomains="false">www.msftconnecttest.com</domain>
+    </domain-config>
+</network-security-config>

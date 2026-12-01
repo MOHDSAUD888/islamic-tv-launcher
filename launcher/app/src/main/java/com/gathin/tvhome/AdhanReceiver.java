@@ -14,17 +14,27 @@ import android.view.WindowManager;
  */
 public class AdhanReceiver extends BroadcastReceiver {
 
+    /** Salah.schedule's retry while the time is not known (Waqt): ask the internet again. */
+    static final String CHECK_TIME = "com.gathin.tvhome.CHECK_TIME";
+
     @Override
     public void onReceive(Context ctx, Intent intent) {
-        if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {   // alarms are gone after a reboot: set the next
-            if (ctx.getResources().getBoolean(R.bool.islamic_theme)) Salah.schedule(ctx);
+        String action = intent.getAction();
+        // A reboot clears alarms; a clock that changed (the network's time after a power cut, a new time zone) or a
+        // retry asks the internet too, then sets the next azan by the time all screens show.
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_TIMEZONE_CHANGED.equals(action) || CHECK_TIME.equals(action)) {
+            if (!ctx.getResources().getBoolean(R.bool.islamic_theme)) return;
+            Context app = ctx.getApplicationContext();
+            Salah.schedule(app);
+            Waqt.check(app, () -> Salah.schedule(app));
             return;
         }
-        long late = System.currentTimeMillis() - intent.getLongExtra("at", 0);
+        long late = Waqt.now(ctx) - intent.getLongExtra("at", 0);
         int prayer = intent.getIntExtra("prayer", 0);
         // The five turn a TV in standby on (the user asked); Tahajjud, at night, plays only on a TV already on.
-        // Nothing long after its time, as when an alarm was held back.
-        if (late < 5 * 60_000 && (prayer != Salah.TAHAJJUD
+        // Nothing long after its time, as when an alarm was held back, and nothing while the time is not known.
+        if (Waqt.known(ctx) && late < 5 * 60_000 && late > -60_000 && (prayer != Salah.TAHAJJUD
                 || ((PowerManager) ctx.getSystemService(Context.POWER_SERVICE)).isInteractive())) {
             // Fajr over the screensaver is the TV's On timer with nobody up: back to standby after it, too.
             boolean standby = !((PowerManager) ctx.getSystemService(Context.POWER_SERVICE)).isInteractive()

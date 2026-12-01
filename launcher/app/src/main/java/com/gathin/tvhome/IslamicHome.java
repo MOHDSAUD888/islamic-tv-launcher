@@ -222,8 +222,17 @@ final class IslamicHome extends FrameLayout {
     private void refresh() {
         removeCallbacks(tick);
         if (!isAttachedToWindow() || !isOpen()) return;
-        Calendar now = Calendar.getInstance();
+        Context app = getContext().getApplicationContext();
+        Calendar now = Waqt.calendar(app);
         long ms = now.getTimeInMillis();
+        if (!Waqt.known(app)) {   // a clock reset by a power cut: no wrong times while Waqt asks the internet
+            clock.setText("--:--");
+            date.setText("Time not set");
+            Waqt.checkIfDue(app, null);
+            postDelayed(tick, 5000);
+            return;
+        }
+        Waqt.checkIfDue(app, () -> Salah.schedule(app));   // the internet's check every few hours
         int offset = now.getTimeZone().getOffset(ms);
         clock.setText(new SimpleDateFormat("h:mm a", Locale.US).format(new Date(ms)));
         date.setText(new SimpleDateFormat("EEE, MMM d", Locale.US).format(new Date(ms)));
@@ -307,7 +316,7 @@ final class IslamicHome extends FrameLayout {
         list.setBackground(box(0xF20C201C, 16, 1.5f, GOLD));
         text(list, 16, GOLD, R.string.font_medium).setText("MASJID TIMES");
         text(list, 13, 0xB3FFFFFF, R.string.font_regular).setText("◀ ▶  one minute earlier or later   ·   OK  choose the azan (Tahajjud: its dua)   ·   Back  close");
-        Calendar now = Calendar.getInstance();
+        Calendar now = Waqt.calendar(ctx);
         for (int i = 0; i <= Salah.TAHAJJUD; i++) {
             int k = i;
             TextView row = text(list, 18, 0xFFFFFFFF, R.string.font_regular);
@@ -355,7 +364,7 @@ final class IslamicHome extends FrameLayout {
         list.setPadding(dp(24), dp(18), dp(24), dp(20));
         list.setClipToPadding(false);
         list.setBackground(box(0xF20C201C, 16, 1.5f, GOLD));
-        text(list, 16, GOLD, R.string.font_medium).setText("AZAN FOR " + Salah.name(k, Calendar.getInstance())
+        text(list, 16, GOLD, R.string.font_medium).setText("AZAN FOR " + Salah.name(k, Waqt.calendar(ctx))
                 .toUpperCase(Locale.US));
         text(list, 13, 0xB3FFFFFF, R.string.font_regular).setText("OK  choose and listen   ·   Back  close");
         List<String> paths = new ArrayList<>();

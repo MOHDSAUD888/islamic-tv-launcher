@@ -213,8 +213,18 @@ final class MasjidBoard extends FrameLayout {
     }
 
     private void refresh() {
-        Calendar now = Calendar.getInstance();
+        Calendar now = Waqt.calendar(getContext());
         long ms = now.getTimeInMillis();
+        if (!Waqt.known(getContext())) {   // a clock reset by a power cut: no wrong times while Waqt asks the internet
+            clock.setText("--:--");
+            seconds.setText(null);
+            ampm.setText(null);
+            date.setText("Time not set  ·  checking the internet");
+            lastMinute = lastDay = -1;
+            Waqt.checkIfDue(getContext(), null);
+            postDelayed(tick, 2000);
+            return;
+        }
         Date at = new Date(ms);
         clock.setText(new SimpleDateFormat("h:mm", Locale.US).format(at));
         seconds.setText(new SimpleDateFormat("ss", Locale.US).format(at));
@@ -223,6 +233,8 @@ final class MasjidBoard extends FrameLayout {
         int minute = now.get(Calendar.MINUTE);
         if (minute != lastMinute) {   // the rest changes at most once a minute
             lastMinute = minute;
+            Context app = getContext().getApplicationContext();
+            Waqt.checkIfDue(app, () -> Salah.schedule(app));   // the internet's check every few hours
             date.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.US).format(at));
             hijri.setText(Dashboard.hijriDate(ms, hijriOffset));
             // The switch is on Home, so it cannot change while the board shows: a check a minute is plenty.
