@@ -39,6 +39,8 @@ final class PrayerScene extends Drawable implements Runnable {
     private LinearGradient sky;
     private float w, h, u;   // u: the size things are drawn at, the shorter side
     private boolean next;
+    /** The scenes' frame, in ms: 15 a second. MasjidBoard times its other changes to these frames. */
+    static final long STEP = 66;
 
     PrayerScene(int kind, float density) {
         this.kind = kind;
@@ -174,8 +176,11 @@ final class PrayerScene extends Drawable implements Runnable {
         c.restore();
         // 15 frames a second on the board, which runs for hours; the motion is slow enough for it. All cards ask for
         // the same instant, so the seven make one frame rather than seven.
-        long now = SystemClock.uptimeMillis(), step = 66;
-        scheduleSelf(this, now - now % step + step);
+        // Choreographer runs a scheduled drawable up to 10 ms early (its frame delay), so this frame can be drawn just
+        // before its own grid instant; counted from there, "the next instant" was this one again, and every frame
+        // brought a second one a vsync later: 23 frames a second instead of 15. Count from past it.
+        long now = SystemClock.uptimeMillis() + 20;
+        scheduleSelf(this, now - now % STEP + STEP);
 
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth((next ? 2.5f : 1.5f) * d);

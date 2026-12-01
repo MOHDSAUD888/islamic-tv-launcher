@@ -76,6 +76,8 @@ final class IslamicHome extends FrameLayout {
         Salah.schedule(ctx);
         Salah.restoreSleep(ctx);   // left short if the process died before an azan's standby finished
         setClickable(true);   // touches and clicks stop here, not on the launcher underneath
+        // Opaque from the start: the launcher's own home lies underneath, and must never show through it.
+        setBackgroundColor(0xFF0A221C);
 
         // The side menu.
         LinearLayout side = column();
@@ -225,10 +227,32 @@ final class IslamicHome extends FrameLayout {
         Context app = getContext().getApplicationContext();
         Calendar now = Waqt.calendar(app);
         long ms = now.getTimeInMillis();
+        boolean azan = Salah.azanOn(getContext());
+        azanItem.setText(azan ? "Azan On" : "Azan Off");
+        azanItem.setTextColor(azan ? 0xE6FFFFFF : MonthView.CORAL);
         if (!Waqt.known(app)) {   // a clock reset by a power cut: no wrong times while Waqt asks the internet
+            // The whole home still shows, with its photo and a verse; only what needs the time waits for it.
+            if (shown < 0) {
+                shown = 0;
+                setBackground(backdrop(AdhanActivity.PHOTO[0]));
+                credit.setText(AdhanActivity.CREDIT[0]);
+            }
             clock.setText("--:--");
             date.setText("Time not set");
-            Waqt.checkIfDue(app, null);
+            hijri.setText("Checking the internet for the time");
+            String[] v = IslamicArt.verseOn(verseShift);
+            arabic.setText(v[2]);
+            verse.setText("“" + v[0] + "”");
+            verseRef.setText("(" + v[1] + ")");
+            for (int i = 0; i < 5; i++) {
+                prayerName[i].setText(Salah.NAMES[i]);
+                prayerTime[i].setText("--:--");
+                prayerTime[i].setTextColor(0xFFFFFFFF);
+                prayerCol[i].setBackground(null);
+            }
+            next.setText("Prayer times show once the time is known");
+            notice.setVisibility(GONE);
+            Waqt.checkIfDue(app, () -> Salah.schedule(app));   // the azans are set the moment the time is in
             postDelayed(tick, 5000);
             return;
         }
@@ -261,10 +285,7 @@ final class IslamicHome extends FrameLayout {
             prayerCol[i].setBackground(i == upcoming ? box(0x33E8C36A, 10, 1.5f, GOLD) : null);
             if (hour >= p[i] && hour - p[i] < 0.25) current = i;
         }
-        boolean azan = Salah.azanOn(getContext());
         next.setText("Next: " + Salah.name(upcoming, now) + " in " + Salah.span(wait) + (azan ? "" : "   ·   Azan off"));
-        azanItem.setText(azan ? "Azan On" : "Azan Off");
-        azanItem.setTextColor(azan ? 0xE6FFFFFF : MonthView.CORAL);
 
         String note = null;
         if (current >= 0) {

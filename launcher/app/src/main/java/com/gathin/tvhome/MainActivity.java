@@ -865,8 +865,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         View btnSatellite = findViewById(R.id.btnSatellite);
         btnSatellite.setOnClickListener(v -> startActivity(
                 new Intent(this, SatelliteActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        View btnClean = findViewById(R.id.btnClean);
+        btnClean.setOnClickListener(v -> {
+            Toast.makeText(this, "Cleaning RAM and cache…", Toast.LENGTH_SHORT).show();
+            BackgroundApps.clean(this, msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+        });
         if (getResources().getBoolean(R.bool.liquid_glass)) {
-            for (View pill : new View[]{btnSatellite, btnInputs, btnWifi, btnSettings, btnReorder, btnLibraryTop}) liquidPill(pill);
+            for (View pill : new View[]{btnSatellite, btnClean, btnInputs, btnWifi, btnSettings, btnReorder, btnLibraryTop}) liquidPill(pill);
         }
         addTopBarApps(cfg.topBarApps, cfg.launchActions);
         iconOnlyButtons = cfg.iconOnlyButtons;
@@ -936,6 +941,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == rightButton;
         };
         findViewById(R.id.btnSatellite).setOnKeyListener(pillKeys);
+        findViewById(R.id.btnClean).setOnKeyListener(pillKeys);
         btnInputs.setOnKeyListener(pillKeys);
         btnWifi.setOnKeyListener(pillKeys);
         btnVpn.setOnKeyListener(pillKeys);
@@ -944,7 +950,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnLibraryTop.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
         if (advancedEffects) {
-            List<View> pills = new ArrayList<>(Arrays.asList(findViewById(R.id.btnSatellite), btnInputs, btnWifi, btnVpn,
+            List<View> pills = new ArrayList<>(Arrays.asList(findViewById(R.id.btnSatellite), findViewById(R.id.btnClean), btnInputs, btnWifi, btnVpn,
                     btnReorder, btnLibraryTop, btnSettings));
             pills.addAll(topAppButtons);
             for (View button : pills) {
