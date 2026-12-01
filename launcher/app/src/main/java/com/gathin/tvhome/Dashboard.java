@@ -64,7 +64,7 @@ final class Dashboard {
     /** Fills the cards for now: today's verse, date and times, and which prayer comes next. */
     void refresh() {
         if (!enabled) return;
-        Calendar now = Calendar.getInstance();
+        Calendar now = Waqt.calendar(ctx);
         TimeZone zone = now.getTimeZone();
         long localDay = Math.floorDiv(now.getTimeInMillis() + zone.getOffset(now.getTimeInMillis()), 86_400_000L);
         String[] v = IslamicArt.verseOn(localDay);

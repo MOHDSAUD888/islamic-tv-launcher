@@ -23,7 +23,6 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
-import android.widget.TextClock;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
@@ -94,7 +93,7 @@ public class AdhanActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int i = getIntent().getIntExtra("prayer", 0);
-        Calendar now = Calendar.getInstance();
+        Calendar now = Waqt.calendar(this);
         double[] p = Salah.five(Salah.day(this, now));
 
         String path = Salah.azan(this, i);
@@ -325,10 +324,10 @@ public class AdhanActivity extends Activity {
                 new int[]{0xB3000000, 0x00000000}));   // the photo shows through, the clock stays readable
         header.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.round(m.heightPixels * 0.30f)));
         header.addView(clock(a, "h:mm", 104, 0xFFFFFFFF, R.string.font_light));
-        TextClock sec = clock(a, "ss", 38, IslamicArt.GOLD, R.string.font_regular);
+        TextView sec = clock(a, "ss", 38, IslamicArt.GOLD, R.string.font_regular);
         sec.setPadding(Math.round(6 * m.density), Math.round(30 * m.density), 0, 0);
         header.addView(sec);
-        TextClock ampm = clock(a, "a", 24, 0xB3FFFFFF, R.string.font_medium);
+        TextView ampm = clock(a, "a", 24, 0xB3FFFFFF, R.string.font_medium);
         ampm.setPadding(Math.round(8 * m.density), Math.round(40 * m.density), 0, 0);
         header.addView(ampm);
         LinearLayout name = new LinearLayout(a);
@@ -352,11 +351,9 @@ public class AdhanActivity extends Activity {
         return header;
     }
 
-    /** A live clock in the 12-hour format given, whatever the TV's 24-hour setting. */
-    private static TextClock clock(Context c, String format, int sp, int color, int font) {
-        TextClock t = new TextClock(c);
-        t.setFormat12Hour(format);
-        t.setFormat24Hour(format);
+    /** A live clock of Waqt's time in the 12-hour format given, whatever the TV's 24-hour setting. */
+    private static TextView clock(Context c, String format, int sp, int color, int font) {
+        TextView t = Waqt.clockView(c, format);
         t.setTextSize(sp);
         t.setTextColor(color);
         t.setIncludeFontPadding(false);

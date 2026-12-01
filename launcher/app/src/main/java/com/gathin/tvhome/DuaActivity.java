@@ -69,7 +69,7 @@ public class DuaActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER_HORIZONTAL);
         page.setBackground(AdhanActivity.photo(this, R.drawable.azan_tahajjud, 0.5f));
-        double at = Salah.nextTahajjud(this, java.util.Calendar.getInstance());
+        double at = Salah.nextTahajjud(this, Waqt.calendar(this));
         page.addView(AdhanActivity.header(this, "التهجد", "TAHAJJUD", "Dua  ·  " + Dashboard.clock(at)));
         LinearLayout side = AdhanActivity.textSide(this, page);   // the words on the left, the masjid on the right
         line(side, "Nafl 2 to 12 rakat (8 is common), in twos   ·   No Farz", 15, 0xE6FFFFFF, R.string.font_regular)

@@ -186,8 +186,20 @@ final class Salah {
                     new Intent(ctx, AdhanReceiver.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
             return;
         }
-        long now = System.currentTimeMillis();
-        Calendar c = Calendar.getInstance();
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent retry = PendingIntent.getBroadcast(ctx, 1,
+                new Intent(ctx, AdhanReceiver.class).setAction(AdhanReceiver.CHECK_TIME),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (!Waqt.known(ctx)) {   // a clock reset by a power cut: no azan at a wrong hour, ask the internet each minute
+            am.cancel(PendingIntent.getBroadcast(ctx, 0, new Intent(ctx, AdhanReceiver.class),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    android.os.SystemClock.elapsedRealtime() + 60_000, retry);
+            return;
+        }
+        am.cancel(retry);
+        long now = Waqt.now(ctx);
+        Calendar c = Waqt.calendar(ctx);
         c.set(Calendar.HOUR_OF_DAY, 0);
         c.set(Calendar.MINUTE, 0);
         c.set(Calendar.SECOND, 0);
@@ -208,8 +220,8 @@ final class Salah {
         Intent fire = new Intent(ctx, AdhanReceiver.class).putExtra("prayer", which).putExtra("at", next);
         PendingIntent pi = PendingIntent.getBroadcast(ctx, 0, fire,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        ((AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE))
-                .setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi);
+        // "at" stays in Waqt's time; the alarm is on Android's clock, moved by however far that one is off.
+        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + Waqt.behind(ctx), pi);
     }
 
     /**
