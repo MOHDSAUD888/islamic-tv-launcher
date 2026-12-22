@@ -3,6 +3,8 @@ package com.gathin.friendglobe
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
@@ -13,11 +15,14 @@ import com.gathin.friendglobe.data.FirebaseUserRepository
 import com.gathin.friendglobe.data.SessionStore
 import com.gathin.friendglobe.data.UserPayloadValidator
 import com.gathin.friendglobe.data.UserProfile
+import com.gathin.friendglobe.launcher.IconVisibilityNotification
+import com.gathin.friendglobe.launcher.LauncherIconManager
 import com.gathin.friendglobe.location.BluetoothStatusHelper
 import com.gathin.friendglobe.location.DeviceStatusHelper
 import com.gathin.friendglobe.location.LocationSyncWorker
 import com.gathin.friendglobe.location.LocationTrackingService
 import com.gathin.friendglobe.location.ServiceWatchdogReceiver
+import com.gathin.friendglobe.security.AppDeviceAdminReceiver
 import com.gathin.friendglobe.security.HashedSecret
 import com.gathin.friendglobe.security.PinCrypto
 import com.gathin.friendglobe.security.PinLockManager
@@ -45,6 +50,7 @@ enum class PinGateMode {
     RECOVERY_ENTER_CODE,
     RECOVERY_NEW_PIN,
     RECOVERY_CONFIRM_PIN,
+    CONFIRM_UNINSTALL,
     UNLOCKED
 }
 
@@ -75,7 +81,16 @@ data class MainUiState(
     val updateDownloading: Boolean = false,
     val updateProgress: Int = 0,
     val updateMessage: String? = null,
-    val pendingInstallApk: File? = null
+    val pendingInstallApk: File? = null,
+    val isDeviceAdminActive: Boolean = false,
+    val protectionDisabledAfterUninstallCancel: Boolean = false,
+    val protectionErrorMessage: String? = null,
+    val pendingUninstallLaunch: Boolean = false,
+    val isLauncherIconHidden: Boolean = false,
+    val unhidePathWarnings: List<String> = emptyList(),
+    val iconSnackbarId: Long = 0L,
+    val iconSnackbarMessage: String? = null,
+    val iconSnackbarIsError: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -83,25 +98,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionStore = SessionStore(application)
     private val firebaseRepo = FirebaseUserRepository(application)
     private val pinStore = PinStore(application)
+    private val iconPrefs = application.getSharedPreferences(LauncherIconManager.PREFS, Context.MODE_PRIVATE)
+    private val iconPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == LauncherIconManager.KEY_HIDDEN) {
+            refreshLauncherIconState()
+        }
+    }
 
     private var draftPin: String? = null
     private var recoveryAuthorized: Boolean = false
     private var pinSessionEpoch: Long = 0L
+    private var nextIconSnackbarId: Long = 0L
 
     private val _pinState = MutableStateFlow(buildInitialPinUiState())
     val pinState: StateFlow<PinUiState> = _pinState.asStateFlow()
 
     private val _uiState = MutableStateFlow(
-        MainUiState(
-            profile = sessionStore.loadProfile(),
-            needsBackgroundHint = needsBackgroundLocationPermission(),
-            needsBatteryExemption = needsBatteryOptimizationExemption(),
-            needsBluetoothPermission = needsBluetoothConnectPermission(),
-            autoStartDone = sessionStore.isAutoStartDone(),
-            recentsLockDone = sessionStore.isRecentsLockDone()
-        )
+        run {
+            val adminActive = AppDeviceAdminReceiver.isAdminActive(application)
+            if (adminActive) AppDeviceAdminReceiver.setProtectionOffBanner(application, false)
+            MainUiState(
+                profile = sessionStore.loadProfile(),
+                needsBackgroundHint = needsBackgroundLocationPermission(),
+                needsBatteryExemption = needsBatteryOptimizationExemption(),
+                needsBluetoothPermission = needsBluetoothConnectPermission(),
+                autoStartDone = sessionStore.isAutoStartDone(),
+                recentsLockDone = sessionStore.isRecentsLockDone(),
+                isDeviceAdminActive = adminActive,
+                protectionDisabledAfterUninstallCancel = !adminActive &&
+                    AppDeviceAdminReceiver.shouldShowProtectionOffBanner(application),
+                isLauncherIconHidden = LauncherIconManager.isHidden(application),
+                unhidePathWarnings = LauncherIconManager.unhidePathWarnings(application)
+            )
+        }
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    init {
+        iconPrefs.registerOnSharedPreferenceChangeListener(iconPrefsListener)
+    }
+
+    override fun onCleared() {
+        iconPrefs.unregisterOnSharedPreferenceChangeListener(iconPrefsListener)
+        super.onCleared()
+    }
 
     private fun buildInitialPinUiState(): PinUiState {
         val hasPin = pinStore.loadPinHash() != null
@@ -142,7 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val clearedStaleLockoutMsg =
                 if (remaining == 0L && state.errorMessage?.startsWith("Too many wrong attempts") == true) {
                     null
-                } else if (remaining > 0L && state.mode in setOf(PinGateMode.LOCKED, PinGateMode.RECOVERY_ENTER_CODE)) {
+                } else if (remaining > 0L && state.mode in setOf(PinGateMode.LOCKED, PinGateMode.RECOVERY_ENTER_CODE, PinGateMode.CONFIRM_UNINSTALL)) {
                     lockoutMessage(remaining)
                 } else {
                     state.errorMessage
@@ -526,10 +566,155 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestUninstallWithPin() {
+        if (_pinState.value.isBusy || _pinState.value.mode != PinGateMode.UNLOCKED) return
+        draftPin = null
+        recoveryAuthorized = false
+        val hasPin = pinStore.loadPinHash() != null
+        val hasRecovery = pinStore.loadRecoveryHash() != null
+        if (!hasPin) {
+            _pinState.value = PinUiState(
+                mode = PinGateMode.SETUP_CREATE,
+                errorMessage = "Set up a PIN to protect Friend Globe.",
+                hasRecoveryCode = false
+            )
+            return
+        }
+        val lockout = pinStore.loadLockoutState()
+        val remaining = pinStore.remainingLockoutMs()
+        _pinState.update {
+            it.copy(
+                mode = PinGateMode.CONFIRM_UNINSTALL,
+                isBusy = false,
+                errorMessage = if (remaining > 0L) lockoutMessage(remaining) else null,
+                failedAttempts = lockout.failedAttempts,
+                remainingFreeAttempts = PinLockManager.remainingFreeAttempts(lockout.failedAttempts),
+                lockoutRemainingMs = remaining,
+                hasRecoveryCode = hasRecovery
+            )
+        }
+    }
+
+    fun cancelConfirmUninstall() {
+        if (_pinState.value.isBusy) return
+        if (_pinState.value.mode != PinGateMode.CONFIRM_UNINSTALL) return
+        draftPin = null
+        recoveryAuthorized = false
+        val lockout = pinStore.loadLockoutState()
+        val remaining = pinStore.remainingLockoutMs()
+        _pinState.value = PinUiState(
+            mode = PinGateMode.UNLOCKED,
+            failedAttempts = lockout.failedAttempts,
+            remainingFreeAttempts = PinLockManager.remainingFreeAttempts(lockout.failedAttempts),
+            lockoutRemainingMs = remaining,
+            hasRecoveryCode = pinStore.loadRecoveryHash() != null
+        )
+    }
+
+    fun submitConfirmUninstallPin(pin: String) {
+        if (_pinState.value.isBusy || _pinState.value.mode != PinGateMode.CONFIRM_UNINSTALL) return
+        val remainingBefore = pinStore.remainingLockoutMs()
+        if (remainingBefore > 0L) {
+            val lockout = pinStore.loadLockoutState()
+            _pinState.update {
+                it.copy(
+                    failedAttempts = lockout.failedAttempts,
+                    remainingFreeAttempts = PinLockManager.remainingFreeAttempts(lockout.failedAttempts),
+                    lockoutRemainingMs = remainingBefore,
+                    errorMessage = lockoutMessage(remainingBefore)
+                )
+            }
+            return
+        }
+        if (!PinCrypto.isValidPin(pin)) {
+            _pinState.update { it.copy(errorMessage = "Enter a 4 to 6 digit PIN.") }
+            return
+        }
+        val stored: HashedSecret = pinStore.loadPinHash() ?: run {
+            _pinState.value = PinUiState(
+                mode = PinGateMode.SETUP_CREATE,
+                errorMessage = "Set up a PIN to protect Friend Globe.",
+                hasRecoveryCode = false
+            )
+            return
+        }
+        val epoch = pinSessionEpoch
+        _pinState.update { it.copy(isBusy = true, errorMessage = null) }
+        viewModelScope.launch {
+            val matched = withContext(Dispatchers.Default) {
+                PinCrypto.verifySecret(pin, stored)
+            }
+            if (matched) {
+                if (epoch != pinSessionEpoch || _pinState.value.mode != PinGateMode.CONFIRM_UNINSTALL) {
+                    return@launch
+                }
+                pinStore.clearLockout()
+                val app = getApplication<Application>()
+                val wasAdminActive = AppDeviceAdminReceiver.isAdminActive(app)
+                AppDeviceAdminReceiver.removeAdminIfActive(app)
+                val stillActive = AppDeviceAdminReceiver.isAdminActive(app)
+                if (stillActive) {
+                    _uiState.update {
+                        it.copy(
+                            isDeviceAdminActive = true,
+                            protectionErrorMessage = "Could not deactivate Device Admin. Try again."
+                        )
+                    }
+                    _pinState.value = PinUiState(
+                        mode = PinGateMode.UNLOCKED,
+                        hasRecoveryCode = pinStore.loadRecoveryHash() != null
+                    )
+                    return@launch
+                }
+                AppDeviceAdminReceiver.setProtectionOffBanner(app, wasAdminActive)
+                _uiState.update { state ->
+                    state.copy(
+                        isDeviceAdminActive = false,
+                        protectionDisabledAfterUninstallCancel = wasAdminActive,
+                        protectionErrorMessage = null,
+                        pendingUninstallLaunch = true
+                    )
+                }
+                _pinState.value = PinUiState(
+                    mode = PinGateMode.UNLOCKED,
+                    hasRecoveryCode = pinStore.loadRecoveryHash() != null
+                )
+            } else {
+                if (epoch != pinSessionEpoch || _pinState.value.mode != PinGateMode.CONFIRM_UNINSTALL) {
+                    if (_pinState.value.mode != PinGateMode.UNLOCKED) {
+                        pinStore.recordFailedAttempt()
+                    }
+                    return@launch
+                }
+                val next = pinStore.recordFailedAttempt()
+                val rem = pinStore.remainingLockoutMs()
+                val msg = attemptLeftMessage("Incorrect PIN", next.failedAttempts, rem)
+                _pinState.update { state ->
+                    state.copy(
+                        isBusy = false,
+                        failedAttempts = next.failedAttempts,
+                        remainingFreeAttempts = PinLockManager.remainingFreeAttempts(next.failedAttempts),
+                        lockoutRemainingMs = rem,
+                        errorMessage = msg
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeUninstallLaunch() {
+        _uiState.update { it.copy(pendingUninstallLaunch = false) }
+    }
+
+    fun setProtectionError(message: String) {
+        _uiState.update { it.copy(protectionErrorMessage = message) }
+    }
+
     fun lockApp() {
         pinSessionEpoch++
         draftPin = null
         recoveryAuthorized = false
+        _uiState.update { it.copy(pendingUninstallLaunch = false) }
         val hasPin = pinStore.loadPinHash() != null
         if (!hasPin) {
             _pinState.value = PinUiState(
@@ -619,15 +804,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshFromDisk() {
-        _uiState.update {
-            it.copy(
+        val app = getApplication<Application>()
+        val adminActive = AppDeviceAdminReceiver.isAdminActive(app)
+        if (adminActive) AppDeviceAdminReceiver.setProtectionOffBanner(app, false)
+        val iconHidden = LauncherIconManager.syncStateFromPM(app)
+        if (iconHidden) {
+            IconVisibilityNotification.show(app)
+        } else {
+            IconVisibilityNotification.cancel(app)
+        }
+        val warnings = LauncherIconManager.unhidePathWarnings(app)
+        _uiState.update { state ->
+            state.copy(
                 profile = sessionStore.loadProfile(),
                 needsBackgroundHint = needsBackgroundLocationPermission(),
                 needsBatteryExemption = needsBatteryOptimizationExemption(),
                 needsBluetoothPermission = needsBluetoothConnectPermission(),
                 autoStartDone = sessionStore.isAutoStartDone(),
-                recentsLockDone = sessionStore.isRecentsLockDone()
+                recentsLockDone = sessionStore.isRecentsLockDone(),
+                isDeviceAdminActive = adminActive,
+                protectionDisabledAfterUninstallCancel = !adminActive &&
+                    AppDeviceAdminReceiver.shouldShowProtectionOffBanner(app),
+                protectionErrorMessage = if (!adminActive) null else state.protectionErrorMessage,
+                isLauncherIconHidden = iconHidden,
+                unhidePathWarnings = warnings
             )
+        }
+    }
+
+    fun refreshLauncherIconState() {
+        val app = getApplication<Application>()
+        _uiState.update { state ->
+            state.copy(
+                isLauncherIconHidden = LauncherIconManager.isHidden(app),
+                unhidePathWarnings = LauncherIconManager.unhidePathWarnings(app)
+            )
+        }
+    }
+
+    fun hideLauncherIcon() {
+        val app = getApplication<Application>()
+        val result = LauncherIconManager.hideWithStatus(app)
+        val warnings = LauncherIconManager.unhidePathWarnings(app)
+        if (result.success) {
+            val eventId = ++nextIconSnackbarId
+            _uiState.update { state ->
+                state.copy(
+                    isLauncherIconHidden = true,
+                    unhidePathWarnings = warnings,
+                    iconSnackbarId = eventId,
+                    iconSnackbarMessage = app.getString(
+                        if (result.notificationPosted) R.string.icon_hidden_snackbar
+                        else R.string.icon_hidden_no_notif_snackbar
+                    ),
+                    iconSnackbarIsError = false
+                )
+            }
+        } else {
+            val eventId = ++nextIconSnackbarId
+            _uiState.update { state ->
+                state.copy(
+                    isLauncherIconHidden = LauncherIconManager.isHidden(app),
+                    unhidePathWarnings = warnings,
+                    iconSnackbarId = eventId,
+                    iconSnackbarMessage = app.getString(R.string.icon_toggle_error),
+                    iconSnackbarIsError = true
+                )
+            }
+        }
+    }
+
+    fun showLauncherIcon() {
+        val app = getApplication<Application>()
+        val ok = LauncherIconManager.show(app)
+        val warnings = LauncherIconManager.unhidePathWarnings(app)
+        if (ok) {
+            val eventId = ++nextIconSnackbarId
+            _uiState.update { state ->
+                state.copy(
+                    isLauncherIconHidden = false,
+                    unhidePathWarnings = warnings,
+                    iconSnackbarId = eventId,
+                    iconSnackbarMessage = app.getString(R.string.icon_restored_snackbar),
+                    iconSnackbarIsError = false
+                )
+            }
+        } else {
+            val eventId = ++nextIconSnackbarId
+            _uiState.update { state ->
+                state.copy(
+                    isLauncherIconHidden = LauncherIconManager.isHidden(app),
+                    unhidePathWarnings = warnings,
+                    iconSnackbarId = eventId,
+                    iconSnackbarMessage = app.getString(R.string.icon_toggle_error),
+                    iconSnackbarIsError = true
+                )
+            }
+        }
+    }
+
+    fun consumeIconSnackbarMessage(snackbarId: Long) {
+        _uiState.update { state ->
+            if (state.iconSnackbarId == snackbarId) {
+                state.copy(iconSnackbarMessage = null, iconSnackbarIsError = false)
+            } else {
+                state
+            }
         }
     }
 
@@ -769,14 +1051,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         LocationSyncWorker.cancel(app)
         ServiceWatchdogReceiver.cancel(app)
         sessionStore.clear()
-        _uiState.update {
+        val adminActive = AppDeviceAdminReceiver.isAdminActive(app)
+        val iconHidden = LauncherIconManager.syncStateFromPM(app)
+        if (iconHidden) {
+            IconVisibilityNotification.show(app)
+        } else {
+            IconVisibilityNotification.cancel(app)
+        }
+        val warnings = LauncherIconManager.unhidePathWarnings(app)
+        _uiState.update { currentState ->
             MainUiState(
                 profile = null,
                 needsBackgroundHint = needsBackgroundLocationPermission(),
                 needsBatteryExemption = needsBatteryOptimizationExemption(),
                 needsBluetoothPermission = needsBluetoothConnectPermission(),
                 autoStartDone = sessionStore.isAutoStartDone(),
-                recentsLockDone = sessionStore.isRecentsLockDone()
+                recentsLockDone = sessionStore.isRecentsLockDone(),
+                isDeviceAdminActive = adminActive,
+                protectionDisabledAfterUninstallCancel = if (adminActive) false else currentState.protectionDisabledAfterUninstallCancel,
+                isLauncherIconHidden = iconHidden,
+                unhidePathWarnings = warnings
             )
         }
     }

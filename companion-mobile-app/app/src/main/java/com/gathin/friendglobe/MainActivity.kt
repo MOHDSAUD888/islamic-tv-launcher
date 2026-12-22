@@ -18,6 +18,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import com.gathin.friendglobe.launcher.IconVisibilityNotification
+import com.gathin.friendglobe.security.AppDeviceAdminReceiver
 import com.gathin.friendglobe.ui.DashboardScreen
 import com.gathin.friendglobe.ui.OnboardingScreen
 import com.gathin.friendglobe.ui.PinLockScreen
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        IconVisibilityNotification.createChannel(this)
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
@@ -69,10 +72,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             FriendGlobeTheme {
                 val pinState by viewModel.pinState.collectAsState()
+                val state by viewModel.uiState.collectAsState()
                 LaunchedEffect(pinState.mode) {
                     if (pinState.mode == PinGateMode.UNLOCKED) {
                         viewModel.maybeAutoCheckUpdate()
                         viewModel.resumePendingInstallIfPermitted()
+                    }
+                }
+                LaunchedEffect(state.pendingUninstallLaunch, pinState.mode) {
+                    if (state.pendingUninstallLaunch && pinState.mode == PinGateMode.UNLOCKED) {
+                        viewModel.consumeUninstallLaunch()
+                        runCatching {
+                            startActivity(AppDeviceAdminReceiver.buildUninstallIntent(this@MainActivity))
+                        }.onFailure {
+                            viewModel.setProtectionError("Could not open Android's uninstall screen.")
+                        }
                     }
                 }
                 if (pinState.mode != PinGateMode.UNLOCKED) {
@@ -89,10 +103,11 @@ class MainActivity : ComponentActivity() {
                         onSubmitRecoveryNewPin = viewModel::submitRecoveryNewPin,
                         onConfirmRecoveryNewPin = viewModel::confirmRecoveryNewPin,
                         onCancelRecoveryConfirmPin = viewModel::cancelRecoveryConfirmPin,
+                        onSubmitConfirmUninstallPin = viewModel::submitConfirmUninstallPin,
+                        onCancelConfirmUninstall = viewModel::cancelConfirmUninstall,
                         onRefreshLockout = viewModel::refreshLockout
                     )
                 } else {
-                    val state by viewModel.uiState.collectAsState()
                     val profile = state.profile
                     if (profile == null || state.editingProfile) {
                         OnboardingScreen(
@@ -149,7 +164,27 @@ class MainActivity : ComponentActivity() {
                             onToggleSetupGuide = viewModel::setSetupGuideExpanded,
                             onEditProfile = viewModel::startEditProfile,
                             onSyncNow = viewModel::syncNow,
-                            onSignOut = viewModel::signOut
+                            onSignOut = viewModel::signOut,
+                            isDeviceAdminActive = state.isDeviceAdminActive,
+                            protectionDisabledAfterUninstallCancel = state.protectionDisabledAfterUninstallCancel,
+                            protectionErrorMessage = state.protectionErrorMessage,
+                            onEnableDeviceAdmin = {
+                                runCatching {
+                                    startActivity(AppDeviceAdminReceiver.buildActivationIntent(this@MainActivity))
+                                }.onFailure {
+                                    viewModel.setProtectionError("Could not open Device Admin settings.")
+                                }
+                            },
+                            onRequestUninstall = viewModel::requestUninstallWithPin,
+                            isLauncherIconHidden = state.isLauncherIconHidden,
+                            unhidePathWarnings = state.unhidePathWarnings,
+                            iconSnackbarId = state.iconSnackbarId,
+                            iconSnackbarMessage = state.iconSnackbarMessage,
+                            iconSnackbarIsError = state.iconSnackbarIsError,
+                            onRefreshLauncherIconState = viewModel::refreshLauncherIconState,
+                            onHideLauncherIcon = viewModel::hideLauncherIcon,
+                            onShowLauncherIcon = viewModel::showLauncherIcon,
+                            onConsumeIconSnackbar = viewModel::consumeIconSnackbarMessage
                         )
                     }
                 }

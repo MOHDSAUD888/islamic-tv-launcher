@@ -1,6 +1,7 @@
 package com.gathin.friendglobe.ui
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,13 +33,21 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -47,7 +57,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,10 +68,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gathin.friendglobe.BuildConfig
+import com.gathin.friendglobe.R
 import com.gathin.friendglobe.data.UserProfile
 import com.gathin.friendglobe.update.UpdateInfo
 import com.gathin.friendglobe.util.AvatarPhotoEncoder
@@ -96,24 +110,57 @@ fun DashboardScreen(
     onToggleSetupGuide: (Boolean) -> Unit,
     onEditProfile: () -> Unit,
     onSyncNow: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    isDeviceAdminActive: Boolean,
+    protectionDisabledAfterUninstallCancel: Boolean,
+    protectionErrorMessage: String? = null,
+    onEnableDeviceAdmin: () -> Unit,
+    onRequestUninstall: () -> Unit,
+    isLauncherIconHidden: Boolean = false,
+    unhidePathWarnings: List<String> = emptyList(),
+    iconSnackbarId: Long = 0L,
+    iconSnackbarMessage: String? = null,
+    iconSnackbarIsError: Boolean = false,
+    onRefreshLauncherIconState: () -> Unit = {},
+    onHideLauncherIcon: () -> Unit = {},
+    onShowLauncherIcon: () -> Unit = {},
+    onConsumeIconSnackbar: (Long) -> Unit = {}
 ) {
     val isLive = profile.isSharingLocation
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var displayedSnackbarIsError by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(5_000L)
             nowMs = System.currentTimeMillis()
         }
     }
+    LaunchedEffect(iconSnackbarId) {
+        val currentId = iconSnackbarId
+        val message = iconSnackbarMessage ?: return@LaunchedEffect
+        if (currentId == 0L) return@LaunchedEffect
+        displayedSnackbarIsError = iconSnackbarIsError
+        try {
+            snackbarHostState.showSnackbar(
+                message = message,
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+        } finally {
+            onConsumeIconSnackbar(currentId)
+        }
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF02040B), DeepSpace, Color(0xFF0A1530))))
-            .padding(horizontal = 20.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xFF02040B), DeepSpace, Color(0xFF0A1530))))
+                .systemBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -440,6 +487,22 @@ fun DashboardScreen(
                     Text("Sync Location Now", fontWeight = FontWeight.SemiBold)
                 }
             }
+
+            AppProtectionCard(
+                isDeviceAdminActive = isDeviceAdminActive,
+                protectionDisabledAfterUninstallCancel = protectionDisabledAfterUninstallCancel,
+                protectionErrorMessage = protectionErrorMessage,
+                onEnableDeviceAdmin = onEnableDeviceAdmin,
+                onRequestUninstall = onRequestUninstall
+            )
+
+            HideIconCard(
+                isHidden = isLauncherIconHidden,
+                unhidePathWarnings = unhidePathWarnings,
+                onRequestHideDialog = onRefreshLauncherIconState,
+                onConfirmHide = onHideLauncherIcon,
+                onShowIcon = onShowLauncherIcon
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -481,6 +544,364 @@ fun DashboardScreen(
                 Text("Reset / Sign Out")
             }
         }
+    }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .systemBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) { data ->
+            val contentColor = if (displayedSnackbarIsError) Color(0xFFFF8A80) else MaterialTheme.colorScheme.onBackground
+            Snackbar(
+                snackbarData = data,
+                containerColor = if (displayedSnackbarIsError) Color(0xFF4A1F28) else Color(0xFF1A2A46),
+                contentColor = contentColor,
+                dismissActionContentColor = contentColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun HideIconCard(
+    isHidden: Boolean,
+    unhidePathWarnings: List<String>,
+    onRequestHideDialog: () -> Unit,
+    onConfirmHide: () -> Unit,
+    onShowIcon: () -> Unit
+) {
+    var showConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    val coral = Color(0xFFFF8A80)
+
+    LaunchedEffect(isHidden) {
+        if (isHidden) {
+            showConfirmDialog = false
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CardSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, if (isHidden) SnapYellow.copy(alpha = 0.55f) else CardStroke, RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VisibilityOff,
+                    contentDescription = null,
+                    tint = if (isHidden) SnapYellow else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.hide_icon_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = isHidden,
+                    onCheckedChange = { wantHidden ->
+                        if (wantHidden) {
+                            onRequestHideDialog()
+                            showConfirmDialog = true
+                        } else {
+                            onShowIcon()
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A0D14),
+                        checkedTrackColor = SnapYellow
+                    )
+                )
+            }
+            Text(
+                text = stringResource(R.string.hide_icon_helper),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (isHidden && unhidePathWarnings.isNotEmpty()) {
+                unhidePathWarnings.forEach { warning ->
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = coral
+                    )
+                }
+            }
+        }
+    }
+
+    if (showConfirmDialog && !isHidden) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDialog = false },
+            containerColor = Color(0xFF141E36),
+            title = { Text(stringResource(R.string.hide_icon_dialog_title), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(stringResource(R.string.hide_icon_dialog_body))
+                    unhidePathWarnings.forEach { warning ->
+                        Text(
+                            text = warning,
+                            color = coral,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmDialog = false
+                    onConfirmHide()
+                }) {
+                    Text(
+                        stringResource(R.string.hide_icon_dialog_confirm),
+                        color = SnapYellow,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDialog = false }) {
+                    Text(
+                        stringResource(R.string.hide_icon_dialog_cancel),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AppProtectionCard(
+    isDeviceAdminActive: Boolean,
+    protectionDisabledAfterUninstallCancel: Boolean,
+    protectionErrorMessage: String?,
+    onEnableDeviceAdmin: () -> Unit,
+    onRequestUninstall: () -> Unit
+) {
+    val showOffBannerAfterCancel = protectionDisabledAfterUninstallCancel && !isDeviceAdminActive
+    val coral = Color(0xFFFF8A80)
+    val mint = Color(0xFF4CE0B3)
+    var showEnableDialog by remember { mutableStateOf(false) }
+    var showUninstallDialog by remember { mutableStateOf(false) }
+
+    val borderColor = when {
+        showOffBannerAfterCancel -> coral
+        isDeviceAdminActive -> mint.copy(alpha = 0.55f)
+        else -> CardStroke
+    }
+    val surfaceColor = if (showOffBannerAfterCancel) Color(0xFF2B1722) else CardSurface
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = surfaceColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when {
+                showOffBannerAfterCancel -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = coral,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Protection is OFF",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = coral
+                        )
+                    }
+                    Text(
+                        text = "Device Admin is disabled. Re-enable it to restore basic uninstall protection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onEnableDeviceAdmin,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SnapYellow,
+                            contentColor = Color(0xFF0A0D14)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text("Enable Device Admin", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                isDeviceAdminActive -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = mint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Uninstall Protection · Active",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = mint
+                        )
+                    }
+                    Text(
+                        text = "Helps prevent accidental uninstall. Inside this app, uninstall requires your PIN. Android Settings does not ask for your app PIN — it uses the system Device Admin screen instead.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!protectionErrorMessage.isNullOrBlank()) {
+                        Text(
+                            text = protectionErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = coral
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showUninstallDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, coral.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = coral),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text("Deactivate and uninstall", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Uninstall Protection · Off",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    Text(
+                        text = "Enable Device Admin to help prevent accidental uninstall. No Settings blocking, overlays, or wipe policies are used.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { showEnableDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text("Enable Device Admin", fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(
+                        onClick = { showUninstallDialog = true },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text(
+                            text = "Uninstall app",
+                            color = coral,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEnableDialog) {
+        AlertDialog(
+            onDismissRequest = { showEnableDialog = false },
+            containerColor = Color(0xFF141E36),
+            title = { Text("Enable Device Admin", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Friend Globe uses Device Admin only to help prevent accidental uninstall. No device lock, wipe, or Settings blocking policies are requested. You can deactivate it anytime inside the app (with PIN) or in Android Settings after seeing a warning."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showEnableDialog = false
+                    onEnableDeviceAdmin()
+                }) {
+                    Text("Continue", color = SnapYellow, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnableDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (showUninstallDialog) {
+        AlertDialog(
+            onDismissRequest = { showUninstallDialog = false },
+            containerColor = Color(0xFF141E36),
+            title = {
+                Text(
+                    text = if (isDeviceAdminActive) "Deactivate and uninstall?" else "Uninstall Friend Globe?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    if (isDeviceAdminActive) {
+                        "Entering your PIN will deactivate Device Admin and open Android's uninstall screen. Location sharing will stop if the app is removed."
+                    } else {
+                        "Entering your PIN will open Android's uninstall screen. Location sharing will stop if the app is removed."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUninstallDialog = false
+                    onRequestUninstall()
+                }) {
+                    Text("Continue to PIN", color = coral, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUninstallDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
     }
 }
 

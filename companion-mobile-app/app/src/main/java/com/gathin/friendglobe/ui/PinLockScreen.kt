@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -99,6 +100,8 @@ fun PinLockScreen(
     onSubmitRecoveryNewPin: (String) -> Unit,
     onConfirmRecoveryNewPin: (String) -> Unit,
     onCancelRecoveryConfirmPin: () -> Unit,
+    onSubmitConfirmUninstallPin: (String) -> Unit,
+    onCancelConfirmUninstall: () -> Unit,
     onRefreshLockout: () -> Unit
 ) {
     var inputPin by remember { mutableStateOf("") }
@@ -147,6 +150,12 @@ fun PinLockScreen(
             if (!state.isBusy) {
                 inputPin = ""
                 onCancelRecoveryConfirmPin()
+            }
+        }
+        PinGateMode.CONFIRM_UNINSTALL -> BackHandler(enabled = true) {
+            if (!state.isBusy) {
+                inputPin = ""
+                onCancelConfirmUninstall()
             }
         }
         PinGateMode.SETUP_CREATE,
@@ -222,9 +231,10 @@ fun PinLockScreen(
                 PinGateMode.LOCKED,
                 PinGateMode.RECOVERY_NEW_PIN,
                 PinGateMode.RECOVERY_CONFIRM_PIN,
+                PinGateMode.CONFIRM_UNINSTALL,
                 PinGateMode.UNLOCKED -> {
                     val header = pinHeaderFor(state.mode)
-                    val isUnlockOrVerify = state.mode == PinGateMode.LOCKED
+                    val isUnlockOrVerify = state.mode == PinGateMode.LOCKED || state.mode == PinGateMode.CONFIRM_UNINSTALL
                     val showLockout = isUnlockOrVerify && isLockedOut
                     val pinControlsDisabled = state.isBusy || showLockout
 
@@ -312,6 +322,7 @@ fun PinLockScreen(
                                 PinGateMode.LOCKED -> onSubmitUnlockPin(submitted)
                                 PinGateMode.RECOVERY_NEW_PIN -> onSubmitRecoveryNewPin(submitted)
                                 PinGateMode.RECOVERY_CONFIRM_PIN -> onConfirmRecoveryNewPin(submitted)
+                                PinGateMode.CONFIRM_UNINSTALL -> onSubmitConfirmUninstallPin(submitted)
                                 else -> Unit
                             }
                         }
@@ -374,6 +385,18 @@ fun PinLockScreen(
                             }
                         }
 
+                        PinGateMode.CONFIRM_UNINSTALL -> {
+                            TextButton(
+                                onClick = {
+                                    inputPin = ""
+                                    onCancelConfirmUninstall()
+                                },
+                                enabled = !state.isBusy
+                            ) {
+                                Text(text = "Cancel", color = MutedText)
+                            }
+                        }
+
                         else -> Unit
                     }
                 }
@@ -414,6 +437,12 @@ private fun pinHeaderFor(mode: PinGateMode): PinHeader = when (mode) {
         subtitle = "Re-enter your new PIN to confirm.",
         icon = Icons.Rounded.LockReset,
         tint = OrbitBlue
+    )
+    PinGateMode.CONFIRM_UNINSTALL -> PinHeader(
+        title = "Confirm Uninstall",
+        subtitle = "Enter your PIN to deactivate Device Admin and uninstall Friend Globe.",
+        icon = Icons.Rounded.Security,
+        tint = ErrorCoral
     )
     else -> PinHeader(
         title = "Friend Globe Locked",
