@@ -6,12 +6,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -153,23 +155,29 @@ fun PinLockScreen(
         PinGateMode.UNLOCKED -> Unit
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF02040B), DeepSpace, Color(0xFF0A1530))))
             .systemBarsPadding()
-            .imePadding(),
-        contentAlignment = Alignment.Center
+            .imePadding()
     ) {
+        val minContentHeight = maxHeight
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 420.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .heightIn(min = minContentHeight)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
             when (state.mode) {
                 PinGateMode.SHOW_RECOVERY_CODE -> {
                     RecoveryCodeDisplayContent(
@@ -221,7 +229,7 @@ fun PinLockScreen(
                     val pinControlsDisabled = state.isBusy || showLockout
 
                     HeaderBadge(icon = header.icon, tint = header.tint)
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
                         text = header.title,
@@ -231,18 +239,18 @@ fun PinLockScreen(
                         ),
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = header.subtitle,
                         style = MaterialTheme.typography.bodyMedium.copy(color = MutedText),
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     PinDotsIndicator(enteredLength = inputPin.length, maxLength = 6)
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     if (state.isBusy) {
                         Row(
@@ -278,7 +286,7 @@ fun PinLockScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     PinKeypad(
                         enabled = !pinControlsDisabled,
@@ -309,7 +317,7 @@ fun PinLockScreen(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     when (state.mode) {
                         PinGateMode.LOCKED -> {
@@ -370,6 +378,7 @@ fun PinLockScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -418,7 +427,7 @@ private fun pinHeaderFor(mode: PinGateMode): PinHeader = when (mode) {
 private fun HeaderBadge(icon: ImageVector, tint: Color) {
     Box(
         modifier = Modifier
-            .size(64.dp)
+            .size(52.dp)
             .clip(CircleShape)
             .background(CardSurface)
             .border(1.5.dp, CardStroke, CircleShape),
@@ -428,7 +437,7 @@ private fun HeaderBadge(icon: ImageVector, tint: Color) {
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(26.dp)
         )
     }
 }
@@ -464,7 +473,7 @@ private fun LockoutBanner(remainingMs: Long) {
         border = androidx.compose.foundation.BorderStroke(1.dp, ErrorBorder)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -472,7 +481,8 @@ private fun LockoutBanner(remainingMs: Long) {
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = ErrorCoral,
                     fontWeight = FontWeight.Medium
-                )
+                ),
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -481,7 +491,8 @@ private fun LockoutBanner(remainingMs: Long) {
                     color = ErrorCoral,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold
-                )
+                ),
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -503,7 +514,7 @@ private fun PinKeypad(
     )
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         rows.forEach { row ->
@@ -560,13 +571,14 @@ private fun DigitKey(
             1.dp,
             if (enabled) CardStroke else CardStroke.copy(alpha = 0.4f)
         ),
-        modifier = Modifier.size(72.dp)
+        modifier = Modifier.size(64.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = digit,
-                fontSize = 26.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
                 color = if (enabled) Color(0xFFF3F6FF) else MutedText.copy(alpha = 0.4f)
             )
         }
@@ -607,14 +619,14 @@ private fun ActionKey(
         shape = CircleShape,
         color = bgColor,
         border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
-        modifier = Modifier.size(72.dp)
+        modifier = Modifier.size(64.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconColor,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
     }
