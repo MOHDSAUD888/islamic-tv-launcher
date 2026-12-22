@@ -1,0 +1,7 @@
+# Copy this file to local.properties and populate with your credentials.
+# Never commit local.properties or google-services.json with real keys.
+
+sdk.dir=D:\\claude_work\\android-sdk
+
+# Firebase Realtime Database (from Firebase Console -> Realtime Database)
+FIREBASE_DATABASE_URL=https://YOUR-PROJECT-ID-default-rtdb.firebaseio.com

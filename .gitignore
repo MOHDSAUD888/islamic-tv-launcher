@@ -24,3 +24,14 @@ launcher/replay_pid*.log
 
 # The masjid board's exact home location (NearbyMasjids): local only, never committed.
 launcher/app/src/main/res/values/home.xml
+
+# Friend Globe companion mobile app build outputs and secrets
+companion-mobile-app/.gradle/
+companion-mobile-app/build/
+companion-mobile-app/app/build/
+companion-mobile-app/local.properties
+companion-mobile-app/app/google-services.json
+*.jks
+*.keystore
+*.p12
+*.key

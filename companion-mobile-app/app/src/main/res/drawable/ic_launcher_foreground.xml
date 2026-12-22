@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle ground pulse ring -->
+    <path
+        android:fillColor="#334CE0B3"
+        android:pathData="M54,79m-15,0a15,5 0,1 1,30 0a15,5 0,1 1,-30 0" />
+    <path
+        android:fillColor="#664CE0B3"
+        android:pathData="M54,79m-8,0a8,2.8 0,1 1,16 0a8,2.8 0,1 1,-16 0" />
+    <!-- Bright Location Pin body (centered inside adaptive safe zone) -->
+    <path
+        android:fillColor="#FFFC00"
+        android:pathData="M54,26C41.85,26 32,35.68 32,47.62C32,62.38 54,78.5 54,78.5C54,78.5 76,62.38 76,47.62C76,35.68 66.15,26 54,26Z" />
+    <!-- Inner dark circle cutout -->
+    <path
+        android:fillColor="#0B1630"
+        android:pathData="M54,47.6m-11.8,0a11.8,11.8 0,1 1,23.6 0a11.8,11.8 0,1 1,-23.6 0" />
+    <!-- Mint/Teal live center dot -->
+    <path
+        android:fillColor="#4CE0B3"
+        android:pathData="M54,47.6m-6.2,0a6.2,6.2 0,1 1,12.4 0a6.2,6.2 0,1 1,-12.4 0" />
+    <!-- Small white specular shine -->
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M51.7,45.2m-1.8,0a1.8,1.8 0,1 1,3.6 0a1.8,1.8 0,1 1,-3.6 0" />
+</vector>
