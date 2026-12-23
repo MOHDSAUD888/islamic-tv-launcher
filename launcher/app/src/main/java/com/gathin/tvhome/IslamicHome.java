@@ -88,6 +88,7 @@ final class IslamicHome extends FrameLayout {
             setVisibility(GONE);
             onApps.run();
         });
+        menu(side, "Friend Globe", () -> open(new Intent(getContext(), EarthActivity.class)));
         menu(side, "Quran", () -> youtube("Quran recitation"));
         menu(side, "Lectures", () -> youtube("Islamic lectures"));
         menu(side, "Kids", () -> youtube("Islamic stories for kids"));
@@ -685,9 +686,10 @@ final class IslamicHome extends FrameLayout {
     private View menu(LinearLayout side, String label, Runnable action) {
         TextView item = text(side, 13, 0xE6FFFFFF, R.string.font_medium);
         item.setText(label);
+        item.setSingleLine(true);
         item.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(84), dp(42));
-        lp.topMargin = lp.bottomMargin = dp(4);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(86), dp(38));
+        lp.topMargin = lp.bottomMargin = dp(3);
         item.setLayoutParams(lp);
         return focusable(item, box(0, 12, 0, 0), 0, action);
     }
