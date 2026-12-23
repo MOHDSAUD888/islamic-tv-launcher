@@ -1,0 +1,132 @@
+name: iOS Build & Test
+
+on:
+  push:
+    paths:
+      - "companion-ios-app/**"
+      - ".github/workflows/ios-build.yml"
+  pull_request:
+    paths:
+      - "companion-ios-app/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, test, and package unsigned IPA
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Inject optional Firebase config into Info.plist
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          PLIST="companion-ios-app/FriendGlobe/Info.plist"
+          set_plist_key() {
+            local key="$1"
+            local value="$2"
+            if [ -n "$value" ]; then
+              /usr/libexec/PlistBuddy -c "Set :${key} '${value}'" "$PLIST"
+              echo "Injected ${key} into Info.plist"
+            else
+              echo "Skipping ${key} (secret empty)"
+            fi
+          }
+          set_plist_key "FIREBASE_API_KEY" "$FIREBASE_API_KEY"
+          set_plist_key "FIREBASE_DATABASE_URL" "$FIREBASE_DATABASE_URL"
+          set_plist_key "FIREBASE_PROJECT_ID" "$FIREBASE_PROJECT_ID"
+
+      - name: Generate Xcode project
+        working-directory: companion-ios-app
+        run: xcodegen generate
+
+      - name: Select available iPhone Simulator
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
+          devices = json.loads(raw).get("devices", {})
+
+          def runtime_version(key):
+              m = re.search(r"iOS[- ](\d+)[-.](\d+)(?:[-.](\d+))?", key)
+              if not m:
+                  return (0, 0, 0)
+              return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+          candidates = []
+          for runtime, devs in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              ver = runtime_version(runtime)
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      # Prefer standard/Pro iPhones over SE/mini when tied on runtime.
+                      name = d["name"]
+                      rank = 0 if ("SE" not in name and "mini" not in name) else 1
+                      candidates.append((ver, -rank, name, d["udid"]))
+
+          if not candidates:
+              print("No available iPhone Simulator found.", file=sys.stderr)
+              sys.exit(1)
+
+          candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+          ver, _, name, udid = candidates[0]
+          print(f"Selected simulator: {name} (iOS {ver[0]}.{ver[1]}) [{udid}]")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(f"SIM_UDID={udid}\n")
+              fh.write(f"SIM_NAME={name}\n")
+          PY
+
+      - name: Run unit tests on iOS Simulator
+        run: |
+          xcodebuild test \
+            -project companion-ios-app/FriendGlobe.xcodeproj \
+            -scheme FriendGlobe \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Build unsigned Release app and package IPA
+        run: |
+          xcodebuild build \
+            -project companion-ios-app/FriendGlobe.xcodeproj \
+            -scheme FriendGlobe \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath companion-ios-app/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          APP_PATH="companion-ios-app/build/DerivedData/Build/Products/Release-iphoneos/FriendGlobe.app"
+          test -d "$APP_PATH"
+          rm -rf companion-ios-app/build/ipa
+          mkdir -p companion-ios-app/build/ipa/Payload
+          cp -R "$APP_PATH" companion-ios-app/build/ipa/Payload/
+          (cd companion-ios-app/build/ipa && zip -r -q ../FriendGlobe-unsigned.ipa Payload)
+          ls -lh companion-ios-app/build/FriendGlobe-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FriendGlobe-unsigned-ipa
+          path: companion-ios-app/build/FriendGlobe-unsigned.ipa
+          if-no-files-found: error
