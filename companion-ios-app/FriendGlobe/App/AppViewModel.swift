@@ -94,6 +94,9 @@ final class AppViewModel: ObservableObject {
 
     private var pinSessionEpoch: Int = 0
     private var sharingToggleEpoch: Int = 0
+    private var registryWriteChain: Task<Void, Never>?
+    private var registryWriteEpoch: Int = 0
+    private var saveProfileEpoch: Int = 0
     private var pendingSetupPin: String? = nil
     private var pendingRecoveryNewPin: String? = nil
     private var pendingNotificationPromptAfterLocation: Bool = false
@@ -537,29 +540,37 @@ final class AppViewModel: ObservableObject {
         }
 
         let deviceId = sessionStore.getDeviceId()
-        Task {
-            defer { isSavingProfile = false }
+        saveProfileEpoch &+= 1
+        let saveEpoch = saveProfileEpoch
+        enqueueRegistryWrite { epoch in
+            defer {
+                if saveEpoch == self.saveProfileEpoch {
+                    self.isSavingProfile = false
+                }
+            }
+            guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() != nil else { return }
             do {
-                let syncedUid = try await rtdbClient.upsertRegistryProfile(
+                let syncedUid = try await self.rtdbClient.upsertRegistryProfile(
                     nextProfile,
                     deviceId: deviceId,
                     writeToken: writeToken
                 )
-                guard var latest = sessionStore.loadProfile() else { return }
+                guard var latest = self.sessionStore.loadProfile() else { return }
                 let cleanUid = PayloadValidator.sanitizeKey(syncedUid)
                 if latest.snapUserId != cleanUid {
                     latest.snapUserId = cleanUid
-                    sessionStore.saveProfile(latest)
+                    self.sessionStore.saveProfile(latest)
                 }
-                sessionStore.setDeviceIdSynced(deviceId)
-                profile = sessionStore.loadProfile() ?? latest
-                statusMessage = "Profile synced to Friend Globe."
+                guard epoch == self.registryWriteEpoch else { return }
+                self.sessionStore.setDeviceIdSynced(deviceId)
+                self.profile = self.sessionStore.loadProfile() ?? latest
+                self.statusMessage = "Profile synced to Friend Globe."
             } catch FirebaseError.notConfigured {
-                guard sessionStore.loadProfile() != nil else { return }
-                statusMessage = "Saved locally. Firebase is not configured — add GoogleService-Info.plist or FirebaseConfig.plist."
+                guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() != nil else { return }
+                self.statusMessage = "Saved locally. Firebase is not configured — add GoogleService-Info.plist or FirebaseConfig.plist."
             } catch {
-                guard sessionStore.loadProfile() != nil else { return }
-                errorMessage = "Saved locally, but sync failed: \(error.localizedDescription)"
+                guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() != nil else { return }
+                self.errorMessage = "Saved locally, but sync failed: \(error.localizedDescription)"
             }
         }
     }
@@ -575,7 +586,7 @@ final class AppViewModel: ObservableObject {
     func enableLocationSharing() {
         guard var current = sessionStore.loadProfile() ?? profile else { return }
         sharingToggleEpoch &+= 1
-        let epoch = sharingToggleEpoch
+        let toggleEpoch = sharingToggleEpoch
 
         current.isSharingLocation = true
         sessionStore.setSharingEnabled(true)
@@ -596,27 +607,28 @@ final class AppViewModel: ObservableObject {
             ? current.writeToken
             : sessionStore.getOrCreateWriteToken()
 
-        Task {
+        enqueueRegistryWrite { epoch in
             defer {
-                if epoch == sharingToggleEpoch {
-                    isTogglingSharing = false
+                if toggleEpoch == self.sharingToggleEpoch {
+                    self.isTogglingSharing = false
                 }
             }
+            guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() != nil else { return }
             do {
-                _ = try await rtdbClient.setGhostMode(
+                _ = try await self.rtdbClient.setGhostMode(
                     profile: current,
                     deviceId: deviceId,
                     writeToken: writeToken,
                     isSharingLocation: true
                 )
-                guard epoch == sharingToggleEpoch, sessionStore.loadProfile() != nil else { return }
-                sessionStore.setDeviceIdSynced(deviceId)
+                guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() != nil else { return }
+                self.sessionStore.setDeviceIdSynced(deviceId)
             } catch FirebaseError.notConfigured {
-                guard epoch == sharingToggleEpoch else { return }
-                statusMessage = "Live tracking saved locally. Firebase is not configured yet."
+                guard epoch == self.registryWriteEpoch, toggleEpoch == self.sharingToggleEpoch else { return }
+                self.statusMessage = "Live tracking saved locally. Firebase is not configured yet."
             } catch {
-                guard epoch == sharingToggleEpoch else { return }
-                errorMessage = "Could not update sharing status on server: \(error.localizedDescription)"
+                guard epoch == self.registryWriteEpoch, toggleEpoch == self.sharingToggleEpoch else { return }
+                self.errorMessage = "Could not update sharing status on server: \(error.localizedDescription)"
             }
         }
     }
@@ -624,7 +636,7 @@ final class AppViewModel: ObservableObject {
     func disableGhostModeImmediately() {
         guard var current = sessionStore.loadProfile() ?? profile else { return }
         sharingToggleEpoch &+= 1
-        let epoch = sharingToggleEpoch
+        let toggleEpoch = sharingToggleEpoch
 
         current.isSharingLocation = false
         sessionStore.setSharingEnabled(false)
@@ -641,21 +653,26 @@ final class AppViewModel: ObservableObject {
             ? current.writeToken
             : sessionStore.getOrCreateWriteToken()
 
-        Task {
+        enqueueRegistryWrite { epoch in
+            // Intentionally do not bail out when signed out so an earlier in-flight live write
+            // is still followed by Ghost Mode false unless a newer write superseded this epoch.
+            guard epoch == self.registryWriteEpoch else { return }
             do {
-                _ = try await rtdbClient.setGhostMode(
+                _ = try await self.rtdbClient.setGhostMode(
                     profile: current,
                     deviceId: deviceId,
                     writeToken: writeToken,
                     isSharingLocation: false
                 )
-                guard epoch == sharingToggleEpoch, sessionStore.loadProfile() != nil else { return }
-                sessionStore.setDeviceIdSynced(deviceId)
+                guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() != nil else { return }
+                self.sessionStore.setDeviceIdSynced(deviceId)
             } catch FirebaseError.notConfigured {
                 // Local Ghost Mode already active; no server to notify yet.
             } catch {
-                guard epoch == sharingToggleEpoch else { return }
-                errorMessage = "Ghost Mode active locally; server update failed: \(error.localizedDescription)"
+                guard epoch == self.registryWriteEpoch,
+                      toggleEpoch == self.sharingToggleEpoch,
+                      self.sessionStore.loadProfile() != nil else { return }
+                self.errorMessage = "Ghost Mode active locally; server update failed: \(error.localizedDescription)"
             }
         }
     }
@@ -709,8 +726,8 @@ final class AppViewModel: ObservableObject {
 
         if let current = profile {
             let deviceId = sessionStore.getDeviceId()
-            if isFirebaseConfigured && !isSyncingDeviceId && !sessionStore.isDeviceIdSynced(deviceId) {
-                syncDeviceIdIfNeeded(profile: current, deviceId: deviceId)
+            if isFirebaseConfigured && !isSyncingDeviceId && !isSavingProfile && !sessionStore.isDeviceIdSynced(deviceId) {
+                syncDeviceIdIfNeeded(deviceId: deviceId)
             }
             if current.isSharingLocation && isLocationAuthorized && !locationManager.isTracking {
                 locationManager.startTracking()
@@ -767,8 +784,9 @@ final class AppViewModel: ObservableObject {
         sessionStore.clear()
 
         if shouldSendGhost, let existingProfile, let writeToken {
-            Task {
-                _ = try? await rtdbClient.setGhostMode(
+            enqueueRegistryWrite { epoch in
+                guard epoch == self.registryWriteEpoch, self.sessionStore.loadProfile() == nil else { return }
+                _ = try? await self.rtdbClient.setGhostMode(
                     profile: existingProfile,
                     deviceId: deviceId,
                     writeToken: writeToken,
@@ -890,28 +908,46 @@ final class AppViewModel: ObservableObject {
             .store(in: &cancellables)
     }
 
-    private func syncDeviceIdIfNeeded(profile current: UserProfile, deviceId: String) {
-        isSyncingDeviceId = true
-        let writeToken = current.writeToken.count >= 24
-            ? current.writeToken
-            : sessionStore.getOrCreateWriteToken()
+    private func enqueueRegistryWrite(_ operation: @escaping @MainActor (_ epoch: Int) async -> Void) {
+        registryWriteEpoch &+= 1
+        let epoch = registryWriteEpoch
+        let previous = registryWriteChain
+        registryWriteChain = Task { @MainActor in
+            if let previous {
+                await previous.value
+            }
+            await operation(epoch)
+        }
+    }
 
-        Task {
-            defer { isSyncingDeviceId = false }
+    private func syncDeviceIdIfNeeded(deviceId: String) {
+        isSyncingDeviceId = true
+
+        enqueueRegistryWrite { epoch in
+            defer { self.isSyncingDeviceId = false }
+            guard epoch == self.registryWriteEpoch,
+                  let latest = self.sessionStore.loadProfile(),
+                  !self.sessionStore.isDeviceIdSynced(deviceId) else {
+                return
+            }
+            let writeToken = latest.writeToken.count >= 24
+                ? latest.writeToken
+                : self.sessionStore.getOrCreateWriteToken()
             do {
-                let syncedUid = try await rtdbClient.upsertRegistryProfile(
-                    current,
+                let syncedUid = try await self.rtdbClient.upsertRegistryProfile(
+                    latest,
                     deviceId: deviceId,
                     writeToken: writeToken
                 )
-                guard var latest = sessionStore.loadProfile() else { return }
+                guard var refreshed = self.sessionStore.loadProfile() else { return }
                 let cleanUid = PayloadValidator.sanitizeKey(syncedUid)
-                if latest.snapUserId != cleanUid {
-                    latest.snapUserId = cleanUid
-                    sessionStore.saveProfile(latest)
+                if refreshed.snapUserId != cleanUid {
+                    refreshed.snapUserId = cleanUid
+                    self.sessionStore.saveProfile(refreshed)
                 }
-                sessionStore.setDeviceIdSynced(deviceId)
-                profile = sessionStore.loadProfile() ?? latest
+                guard epoch == self.registryWriteEpoch else { return }
+                self.sessionStore.setDeviceIdSynced(deviceId)
+                self.profile = self.sessionStore.loadProfile() ?? refreshed
             } catch {
                 // Retry on next foreground transition.
             }
