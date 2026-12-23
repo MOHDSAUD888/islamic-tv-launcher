@@ -2,7 +2,6 @@ package com.gathin.tvhome;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -37,10 +36,10 @@ final class MasjidBoard extends FrameLayout {
     private static final int[] ROW = {TAHAJJUD, 0, SUNRISE, 1, 2, 3, 4};
 
     private final float d;
-    private final int hijriOffset;
     private final LinearLayout board;
+    private Bitmap currentBackdrop;
     private final TextView clock, seconds, ampm, date, hijri, nextArabic, nextName, nextTime, countdown,
-            monthName, hijriMonth, credit, azanOff, masjidStatus;
+            phaseNote, monthName, hijriMonth, credit, azanOff, masjidStatus;
     private final LinearLayout near;
     private final TextView[] masjidName = new TextView[NearbyMasjids.SHOW], masjidDist = new TextView[NearbyMasjids.SHOW];
     /** Today's occasion, shown in the date's place; null on other days. */
@@ -60,7 +59,6 @@ final class MasjidBoard extends FrameLayout {
     MasjidBoard(Context ctx) {
         super(ctx);
         d = getResources().getDisplayMetrics().density;
-        hijriOffset = getResources().getInteger(R.integer.hijri_offset_days);
         setForeground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x4D000000, 0x14000000, 0x99000000}));   // the words at the top, the cards at the foot
 
@@ -139,6 +137,9 @@ final class MasjidBoard extends FrameLayout {
         nextTime.setPadding(0, dp(3), 0, 0);
         countdown = text(arch, 18, GOLD, R.string.font_medium);
         countdown.setPadding(0, dp(2), 0, 0);
+        phaseNote = text(arch, 11, MonthView.CORAL, R.string.font_medium);
+        phaseNote.setPadding(0, dp(3), 0, 0);
+        phaseNote.setVisibility(GONE);
         // The maker's name at the foot of the mihrab, a quiet echo of NEXT PRAYER at its top: maker_name in config.xml.
         String maker = ctx.getString(R.string.maker_name).trim();
         if (!maker.isEmpty()) {
@@ -164,7 +165,7 @@ final class MasjidBoard extends FrameLayout {
         monthName = text(cal, 15, GOLD, R.string.font_medium);
         hijriMonth = text(cal, 11, 0x99FFFFFF, R.string.font_regular);
         hijriMonth.setPadding(0, dp(2), 0, dp(6));
-        month = new MonthView(ctx, hijriOffset);
+        month = new MonthView(ctx, Salah.hijriOffset(ctx));
         cal.addView(month, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(146)));
         TextView soon = text(cal, 11, GOLD, R.string.font_medium);
         soon.setText("UPCOMING");
@@ -255,6 +256,12 @@ final class MasjidBoard extends FrameLayout {
     protected void onDetachedFromWindow() {
         removeCallbacks(tick);
         removeCallbacks(glow);
+        setBackground(null);
+        if (currentBackdrop != null) {
+            currentBackdrop.recycle();
+            currentBackdrop = null;
+        }
+        shown = -1;
         super.onDetachedFromWindow();
     }
 
@@ -285,17 +292,24 @@ final class MasjidBoard extends FrameLayout {
         if (minute != lastMinute) {   // the rest changes at most once a minute
             lastMinute = minute;
             Context app = getContext().getApplicationContext();
+            int hijriOff = Salah.hijriOffset(app);
             Waqt.checkIfDue(app, () -> Salah.schedule(app));   // the internet's check every few hours
-            hijri.setText(Dashboard.hijriDate(ms, hijriOffset));
+            hijri.setText(Dashboard.hijriDate(ms, hijriOff));
             // The switch is on Home, so it cannot change while the board shows: a check a minute is plenty.
             azanOff.setVisibility(Salah.azanOn(getContext()) ? GONE : VISIBLE);
+            // Subtle anti-burn-in pixel shift every 5 minutes on panels kept on for hours.
+            if (minute % 5 == 0) {
+                int step = (now.get(Calendar.HOUR_OF_DAY) * 12 + minute / 5) % 4;
+                board.setTranslationX(dp(step == 1 ? 3 : step == 3 ? -3 : 0));
+                board.setTranslationY(dp(step == 2 ? 3 : step == 0 ? -3 : 0));
+            }
             int today = now.get(Calendar.DAY_OF_YEAR);
             if (today != lastDay) {   // the calendar changes once a day
                 lastDay = today;
                 monthName.setText(new SimpleDateFormat("MMMM yyyy", Locale.US).format(at).toUpperCase(Locale.US));
-                hijriMonth.setText(Dashboard.hijriDate(ms, hijriOffset).replaceFirst("^\\d+ ", ""));
-                month.show(now);
-                List<String[]> soon = Events.upcoming(now, hijriOffset, eventName.length);
+                hijriMonth.setText(Dashboard.hijriDate(ms, hijriOff).replaceFirst("^\\d+ ", ""));
+                month.show(now, hijriOff);
+                List<String[]> soon = Events.upcoming(now, hijriOff, eventName.length);
                 for (int i = 0; i < eventName.length; i++) {
                     ((View) eventName[i].getParent()).setVisibility(i < soon.size() ? VISIBLE : GONE);
                     if (i >= soon.size()) continue;
@@ -318,9 +332,20 @@ final class MasjidBoard extends FrameLayout {
         int k = Salah.photo(getContext(), day, hour);
         if (k != shown) {
             shown = k;
-            setBackground(backdrop(k));
+            boolean dimNight = (k == 4 || k == 5) && Salah.nightDim(getContext());
+            Bitmap prev = currentBackdrop;
+            setBackground(backdrop(k, dimNight));
+            if (prev != null && prev != currentBackdrop) prev.recycle();
+            board.setAlpha(dimNight ? 0.84f : 1f);
             credit.setText(AdhanActivity.CREDIT[k]);
         }
+        String phase = null;
+        if (hour >= day[1] + 0.25 && hour < day[1] + 0.75) phase = "Ishraq time";
+        else if (hour >= day[2] - 10.0 / 60.0 && hour < day[2]) phase = "Zawal  ·  Makruh";
+        else if (hour >= day[4] - 10.0 / 60.0 && hour < day[4]) phase = "Sunset  ·  Makruh";
+        phaseNote.setText(phase);
+        phaseNote.setTextColor(hour >= day[1] + 0.25 && hour < day[1] + 0.75 ? GOLD : MonthView.CORAL);
+        phaseNote.setVisibility(phase == null ? GONE : VISIBLE);
         // The next of Tahajjud and the five, whichever comes first from now, round the clock.
         int next = -1;
         double wait = 25;
@@ -394,11 +419,13 @@ final class MasjidBoard extends FrameLayout {
     }
 
     /** The masjid photo of the hour under its navy veil, so the board shows the day by day and the night by night. */
-    private Drawable backdrop(int k) {
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inMutable = true;
-        Bitmap b = BitmapFactory.decodeResource(getResources(), AdhanActivity.PHOTO[k], o);
-        new Canvas(b).drawColor(VEIL[k]);
+    private Drawable backdrop(int k, boolean dimNight) {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        Bitmap b = IslamicArt.decodeSampled(getResources(), AdhanActivity.PHOTO[k], m.widthPixels, m.heightPixels, true);
+        Canvas c = new Canvas(b);
+        c.drawColor(VEIL[k]);
+        if (dimNight) c.drawColor(0x55000000);
+        currentBackdrop = b;
         return new BitmapDrawable(getResources(), b);
     }
 

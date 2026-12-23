@@ -74,8 +74,9 @@ class FirebaseUserRepository(private val context: Context) {
         val uidResult = ensureAuthUid()
         if (uidResult.isFailure) return Result.failure(uidResult.exceptionOrNull()!!)
         val authUid = uidResult.getOrThrow()
-        val token = profile.writeToken.takeIf { it.length >= 24 }
-            ?: SessionStore(context).getOrCreateWriteToken()
+        val store = SessionStore(context)
+        val token = profile.writeToken.takeIf { it.length >= 24 } ?: store.getOrCreateWriteToken()
+        val deviceId = store.getDeviceId()
 
         val payload = UserPayloadValidator.buildRegistryMap(
             displayName = profile.displayName,
@@ -84,9 +85,11 @@ class FirebaseUserRepository(private val context: Context) {
             writeToken = token,
             isSharingLocation = profile.isSharingLocation,
             updatedAtValue = ServerValue.TIMESTAMP,
-            photoData = profile.photoData
+            photoData = profile.photoData,
+            deviceId = deviceId
         )
         val res = setValueSuspend(database().getReference("friendRegistry").child(authUid), payload)
+        if (res.isSuccess) store.setDeviceIdSynced(deviceId)
         return if (res.isSuccess) Result.success(authUid) else Result.failure(res.exceptionOrNull()!!)
     }
 

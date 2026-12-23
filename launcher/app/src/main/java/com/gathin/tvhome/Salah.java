@@ -10,14 +10,18 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * The prayer day for islamic_theme, shared by the Islamic Home, the Dashboard, the masjid screensaver and the azan:
@@ -32,8 +36,21 @@ final class Salah {
     private static final String PREFS = "salah";
     /** Settings.Secure.SLEEP_TIMEOUT, hidden in the SDK; and where sleepSoon() keeps the TV's own value. */
     private static final String SLEEP_TIMEOUT = "sleep_timeout", SLEEP_BEFORE = "sleepBefore";
+    private static final String KEY_LAT = "lat", KEY_LON = "lon", KEY_CITY = "city",
+            KEY_ASR = "asrFactor", KEY_METHOD = "method", KEY_HIJRI = "hijriOffset",
+            KEY_AZAN_VOL = "azanVolume", KEY_FAJR_FADE = "fajrFadeIn",
+            KEY_AZAN_DUA = "afterAzanDua", KEY_NIGHT_DIM = "nightDim";
     /** The family's own azans: audio files copied to the TV's Azan folder, chosen per prayer. */
     static final File AZAN_DIR = new File(Environment.getExternalStorageDirectory(), "Azan");
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static BroadcastReceiver sleepReceiver;
+    private static final Runnable SLEEP_FALLBACK = new Runnable() {
+        @Override
+        public void run() {
+            if (sleepApp != null) restoreSleep(sleepApp);
+        }
+    };
+    private static Context sleepApp;
 
     private Salah() {
     }
@@ -69,16 +86,135 @@ final class Salah {
         prefs(ctx).edit().putString("azan" + i, path).apply();
     }
 
+    /** Runtime Islamic settings (SharedPreferences), falling back to home.xml / config.xml defaults. */
+    static boolean hasCustomLocation(Context ctx) {
+        return prefs(ctx).contains(KEY_LAT) && prefs(ctx).contains(KEY_LON);
+    }
+
+    static String cityName(Context ctx) {
+        String custom = prefs(ctx).getString(KEY_CITY, "");
+        if (!custom.isEmpty()) return custom;
+        String cfg = ctx.getString(R.string.weather_city).trim();
+        return cfg.isEmpty() ? "TV Default" : cfg;
+    }
+
+    static double lat(Context ctx) {
+        if (hasCustomLocation(ctx)) return Double.longBitsToDouble(prefs(ctx).getLong(KEY_LAT, 0L));
+        double[] home = resCoords(ctx, "home_latitude", "home_longitude");
+        return home != null ? home[0] : Double.parseDouble(ctx.getString(R.string.latitude));
+    }
+
+    static double lon(Context ctx) {
+        if (hasCustomLocation(ctx)) return Double.longBitsToDouble(prefs(ctx).getLong(KEY_LON, 0L));
+        double[] home = resCoords(ctx, "home_latitude", "home_longitude");
+        return home != null ? home[1] : Double.parseDouble(ctx.getString(R.string.longitude));
+    }
+
+    static void setLocation(Context ctx, String city, double lat, double lon) {
+        SharedPreferences.Editor ed = prefs(ctx).edit();
+        if (city == null || city.isEmpty()) {
+            ed.remove(KEY_CITY).remove(KEY_LAT).remove(KEY_LON).apply();
+        } else {
+            ed.putString(KEY_CITY, city)
+                    .putLong(KEY_LAT, Double.doubleToRawLongBits(lat))
+                    .putLong(KEY_LON, Double.doubleToRawLongBits(lon))
+                    .apply();
+        }
+    }
+
+    private static double[] resCoords(Context ctx, String latName, String lonName) {
+        int a = ctx.getResources().getIdentifier(latName, "string", ctx.getPackageName());
+        int b = ctx.getResources().getIdentifier(lonName, "string", ctx.getPackageName());
+        if (a == 0 || b == 0) return null;
+        try {
+            return new double[]{Double.parseDouble(ctx.getString(a)), Double.parseDouble(ctx.getString(b))};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    static int asrFactor(Context ctx) {
+        return prefs(ctx).getInt(KEY_ASR, ctx.getResources().getInteger(R.integer.asr_shadow_factor));
+    }
+
+    static void setAsrFactor(Context ctx, int factor) {
+        prefs(ctx).edit().putInt(KEY_ASR, factor == PrayerTimes.ASR_STANDARD
+                ? PrayerTimes.ASR_STANDARD : PrayerTimes.ASR_HANAFI).apply();
+    }
+
+    static int method(Context ctx) {
+        return prefs(ctx).getInt(KEY_METHOD, PrayerTimes.METHOD_KARACHI);
+    }
+
+    static void setMethod(Context ctx, int method) {
+        prefs(ctx).edit().putInt(KEY_METHOD, Math.max(0, Math.min(PrayerTimes.methodCount() - 1, method))).apply();
+    }
+
+    static int hijriOffset(Context ctx) {
+        return prefs(ctx).getInt(KEY_HIJRI, ctx.getResources().getInteger(R.integer.hijri_offset_days));
+    }
+
+    static void setHijriOffset(Context ctx, int days) {
+        prefs(ctx).edit().putInt(KEY_HIJRI, Math.max(-2, Math.min(2, days))).apply();
+    }
+
+    /** Target media volume % (0..100) for azan, or -1 to leave the TV's current volume unchanged. */
+    static int azanVolume(Context ctx) {
+        return prefs(ctx).getInt(KEY_AZAN_VOL, -1);
+    }
+
+    static void setAzanVolume(Context ctx, int percent) {
+        int clamped = percent < 0 ? -1 : Math.min(100, Math.max(10, percent));
+        prefs(ctx).edit().putInt(KEY_AZAN_VOL, clamped).apply();
+    }
+
+    static boolean fajrFadeIn(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_FAJR_FADE, true);
+    }
+
+    static void setFajrFadeIn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_FAJR_FADE, on).apply();
+    }
+
+    static boolean afterAzanDua(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AZAN_DUA, true);
+    }
+
+    static void setAfterAzanDua(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_AZAN_DUA, on).apply();
+    }
+
+    static boolean nightDim(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_NIGHT_DIM, true);
+    }
+
+    static void setNightDim(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_NIGHT_DIM, on).apply();
+    }
+
     /** The audio files in AZAN_DIR, by name; none without the storage permission. */
     static List<File> azans() {
-        File[] all = AZAN_DIR.listFiles();
-        List<File> audio = new ArrayList<>();
-        if (all == null) return audio;
+        return azans(null);
+    }
+
+    /** Audio files in AZAN_DIR and the app-private Azan folder (which works without storage permission on Android 11+). */
+    static List<File> azans(Context ctx) {
+        Map<String, File> byName = new LinkedHashMap<>();
+        scanAzans(AZAN_DIR, byName);
+        if (ctx != null) scanAzans(ctx.getExternalFilesDir("Azan"), byName);
+        return new ArrayList<>(byName.values());
+    }
+
+    private static void scanAzans(File dir, Map<String, File> out) {
+        File[] all = dir == null ? null : dir.listFiles();
+        if (all == null) return;
         Arrays.sort(all);
         for (File f : all) {
-            if (f.getName().toLowerCase(Locale.US).matches(".*\\.(mp3|ogg|oga|opus|m4a|aac|wav|flac)")) audio.add(f);
+            if (f.isFile() && f.getName().toLowerCase(Locale.US).matches(".*\\.(mp3|ogg|oga|opus|m4a|aac|wav|flac)")
+                    && !out.containsKey(f.getName())) {
+                out.put(f.getName(), f);
+            }
         }
-        return audio;
     }
 
     /** "Classic (built-in)", or the file's name without its extension. */
@@ -91,11 +227,11 @@ final class Salah {
 
     /** Fajr, sunrise, Dhuhr, Asr, Maghrib and Isha of now's day in local clock hours, with the masjid's minutes. */
     static double[] day(Context ctx, Calendar now) {
+        double[] ang = PrayerTimes.angles(method(ctx));
         double[] t = PrayerTimes.compute(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1,
-                now.get(Calendar.DAY_OF_MONTH), Double.parseDouble(ctx.getString(R.string.latitude)),
-                Double.parseDouble(ctx.getString(R.string.longitude)),
+                now.get(Calendar.DAY_OF_MONTH), lat(ctx), lon(ctx),
                 now.getTimeZone().getOffset(now.getTimeInMillis()) / 3_600_000.0,
-                ctx.getResources().getInteger(R.integer.asr_shadow_factor));
+                asrFactor(ctx), ang[0], ang[1]);
         for (int i = 0; i < 5; i++) t[INDEX[i]] += adjust(ctx, i) / 60.0;
         // Whole minutes, as the clock shows them: the countdown ends and the azan starts on the minute shown.
         for (int i = 0; i < t.length; i++) t[i] = Math.round(t[i] * 60) / 60.0;
@@ -249,24 +385,39 @@ final class Salah {
             restoreSleep(app);
             return;
         }
-        app.registerReceiver(new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context c, Intent i) {
-                restoreSleep(app);
-                app.unregisterReceiver(this);
-            }
-        }, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        if (sleepReceiver == null) {
+            sleepReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent i) {
+                    restoreSleep(app);
+                }
+            };
+            app.registerReceiver(sleepReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        }
+        sleepApp = app;
+        MAIN.removeCallbacks(SLEEP_FALLBACK);
+        MAIN.postDelayed(SLEEP_FALLBACK, 15_000);   // guarantee timeout restores even if user wakes or keeps TV on
     }
 
     /**
-     * Puts back the sleep timeout sleepSoon() shortened, if it is still short: at screen-off, or when Home starts in
-     * case the process died first, so the TV never keeps turning itself off after five idle seconds.
+     * Puts back the sleep timeout sleepSoon() shortened, if it is still short: at screen-off, after 15 s, or when
+     * Home starts in case the process died first, so the TV never keeps turning itself off after five idle seconds.
      */
     static void restoreSleep(Context ctx) {
-        SharedPreferences p = prefs(ctx);
+        Context app = ctx.getApplicationContext();
+        MAIN.removeCallbacks(SLEEP_FALLBACK);
+        if (sleepReceiver != null) {
+            try {
+                app.unregisterReceiver(sleepReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            sleepReceiver = null;
+        }
+        sleepApp = null;
+        SharedPreferences p = prefs(app);
         if (!p.contains(SLEEP_BEFORE)) return;
         try {
-            Settings.Secure.putInt(ctx.getContentResolver(), SLEEP_TIMEOUT, p.getInt(SLEEP_BEFORE, -1));
+            Settings.Secure.putInt(app.getContentResolver(), SLEEP_TIMEOUT, p.getInt(SLEEP_BEFORE, -1));
         } catch (SecurityException ignored) {   // never shortened without the permission
         }
         p.edit().remove(SLEEP_BEFORE).apply();

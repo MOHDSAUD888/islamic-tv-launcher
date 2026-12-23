@@ -149,6 +149,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private WallpaperPlayer wallpaperPlayer;
     /** config.xml earth_wallpaper: the live Earth behind Home; null when off. */
     private EarthWallpaper earthWallpaper;
+    private GlobePinOverlayView globePinOverlay;
+    private HybridMapView hybridMapView;
+    private View globeZoomBar, btnMapToggle, btnZoomIn, btnZoomOut;
+    private TextView btnMapStyle;
     private UnsplashFeed unsplashFeed;
     private GlassView glass;
     private View ambient;
@@ -157,6 +161,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private View hero;
     /** The glass weather and satellite cards above the dock's title. */
     private Dashboard dashboard;
+    /** Floating frosted-glass top widgets (city/temp pill + 6h forecast + next prayer mini-card). */
+    private LiveAuroraWallpaperView auroraWallpaper;
+    private GlassTopStrip glassTopStrip;
+    private GlassDevicesCard glassDevicesCard;
+    private FriendAlertBanner friendAlertBanner;
     private TextView heroMeta;
     private LinearLayout heroDots;
     /** Cinematic top shelf (config.xml, cinematic_home): the focused dock app's artwork behind a larger shelf. */
@@ -511,7 +520,27 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // the theme's background, so launch looks the same.
         getWindow().setBackgroundDrawable(null);
         wallpaperPlayer = new WallpaperPlayer(this, root, cfg);
-        if (getResources().getBoolean(R.bool.earth_wallpaper)) earthWallpaper = new EarthWallpaper(this, root);
+        globePinOverlay = findViewById(R.id.globePinOverlay);
+        hybridMapView = findViewById(R.id.hybridMapView);
+        globeZoomBar = findViewById(R.id.globeZoomBar);
+        btnMapToggle = findViewById(R.id.btnMapToggle);
+        btnZoomIn = findViewById(R.id.btnZoomIn);
+        btnZoomOut = findViewById(R.id.btnZoomOut);
+        TextView globeZoomBadge = findViewById(R.id.globeZoomBadge);
+        if (getResources().getBoolean(R.bool.earth_wallpaper)) {
+            // Pure clean Live Aurora wallpaper fills the Apps screen.
+            // Full interactive Live Friends Globe + Hybrid/Dark/Street Map + controls live in Screen Saver (EarthDream / EarthActivity).
+            auroraWallpaper = new LiveAuroraWallpaperView(this);
+            root.addView(auroraWallpaper, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            if (globePinOverlay != null) globePinOverlay.setVisibility(View.GONE);
+            if (hybridMapView != null) hybridMapView.setVisibility(View.GONE);
+            if (globeZoomBar != null) globeZoomBar.setVisibility(View.GONE);
+            if (btnMapToggle != null) btnMapToggle.setVisibility(View.GONE);
+            if (btnZoomIn != null) btnZoomIn.setVisibility(View.GONE);
+            if (btnZoomOut != null) btnZoomOut.setVisibility(View.GONE);
+        }
         unsplashFeed = UnsplashFeed.from(this);
         sky = findViewById(R.id.sky);
         sky.setIntensity(cfg.skyIntensity);
@@ -533,7 +562,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hero.forceHasOverlappingRendering(false);
         dashboard = new Dashboard(this, root, root.indexOfChild(hero));
         if (getResources().getBoolean(R.bool.islamic_theme)) {
-            islamicHome = new IslamicHome(this, () -> grid.requestFocus());
+            islamicHome = new IslamicHome(this, () -> {
+                if (glassTopStrip != null) glassTopStrip.refresh();
+                if (glassDevicesCard != null) glassDevicesCard.refresh();
+                grid.requestFocus();
+            });
             root.addView(islamicHome, new android.view.ViewGroup.LayoutParams(-1, -1));
             islamicHome.show();
         }
@@ -907,8 +940,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (cfg.wifiLabelWidth > 0) btnWifi.setMaxWidth(Math.round(cfg.wifiLabelWidth * density));
             else makeIconOnly(btnWifi);
             makeIconOnly((TextView) btnSettings);
+            makeIconOnly((TextView) btnSatellite);
+            makeIconOnly((TextView) btnClean);
         }
         if (cfg.iconOnlyInputs) makeIconOnly((TextView) btnInputs);
+        if (getResources().getBoolean(R.bool.liquid_glass)) {
+            if (btnMapToggle != null && btnMapToggle.getVisibility() == View.VISIBLE) liquidPill(btnMapToggle);
+            if (btnZoomIn != null && btnZoomIn.getVisibility() == View.VISIBLE) liquidPill(btnZoomIn);
+            if (btnZoomOut != null && btnZoomOut.getVisibility() == View.VISIBLE) liquidPill(btnZoomOut);
+        }
+        if (getResources().getBoolean(R.bool.liquid_glass) && iconOnlyButtons && !cfg.showGreeting
+                && !cfg.topMenu && !cfg.dateBelowClock && !getResources().getBoolean(R.bool.rtl_menu_bar)) {
+            cornerGlassHeader();
+        }
         iconOnlyVpn = vpnPill && cfg.iconOnlyVpn;
         if (iconOnlyVpn) {
             vpnPlainBackground = btnVpn.getBackground().getConstantState();
@@ -927,6 +971,21 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (earthWallpaper != null && earthWallpaper.isMapMode() && hybridMapView != null) {
+                    return hybridMapView.focusNearestOrFirst();
+                }
+                if (earthWallpaper != null && globePinOverlay != null
+                        && globePinOverlay.getVisibility() == View.VISIBLE
+                        && globePinOverlay.hasVisibleMarkers()) {
+                    return globePinOverlay.focusFirstVisibleMarker();
+                }
+                if (earthWallpaper != null && v.getId() == R.id.btnSettings && btnMapToggle != null
+                        && btnMapToggle.getVisibility() == View.VISIBLE) {
+                    if (btnMapStyle != null && btnMapStyle.getVisibility() == View.VISIBLE) {
+                        return btnMapStyle.requestFocus();
+                    }
+                    return btnMapToggle.requestFocus();
+                }
                 // Back to the dock tile Up came from, not wherever the focus finder lands.
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
                 return true;
@@ -1134,6 +1193,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         restartIdleClock();
         BackgroundApps.trim(this);
         dashboard.refresh();
+        if (glassTopStrip != null) glassTopStrip.refresh();
+        if (glassDevicesCard != null) glassDevicesCard.refresh();
+        if (auroraWallpaper != null && (earthWallpaper == null || !earthWallpaper.isMapMode())) {
+            auroraWallpaper.resume();
+        }
         promptsPaused = false;
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
         switch (tileRefresh.onResume(packagesChangedSinceRebuild())) {
@@ -1348,6 +1412,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         endReorder();   // Home or another app while reordering keeps the order so far
         wallpaperPlayer.stop();
         if (earthWallpaper != null) earthWallpaper.stop();
+        if (auroraWallpaper != null) auroraWallpaper.pause();
         if (unsplashFeed != null) unsplashFeed.stop();
         stopAmbientAnimation();
         hero.animate().cancel();
@@ -1436,6 +1501,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (openOnStartOnWake) unregisterReceiver(wakeReceiver);
         wallpaperPlayer.close();
         if (earthWallpaper != null) earthWallpaper.close();
+        if (glassTopStrip != null) glassTopStrip.release();
+        if (friendAlertBanner != null) friendAlertBanner.release();
+        if (auroraWallpaper != null) auroraWallpaper.release();
         if (unsplashFeed != null) unsplashFeed.close();
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
@@ -1491,6 +1559,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return super.dispatchKeyEvent(event);
         }
         if (holdOk(event)) return true;
+        if (earthWallpaper != null && !reordering && openPopup == null && cardPrompt == null
+                && event.getAction() == KeyEvent.ACTION_DOWN) {
+            int k = event.getKeyCode();
+            if (k == KeyEvent.KEYCODE_ZOOM_IN || k == KeyEvent.KEYCODE_CHANNEL_UP) {
+                earthWallpaper.zoomIn();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_ZOOM_OUT || k == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+                earthWallpaper.zoomOut();
+                return true;
+            }
+        }
         if (tileMenuEnabled && !reordering && openPopup == null && cardPrompt == null
                 && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
             int position = focusedTilePosition();
@@ -1816,9 +1896,107 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         });
     }
 
+    private TextView createMapStyleButton(FrameLayout root) {
+        TextView btn = new TextView(this);
+        btn.setText("HYBRID \u25BE");
+        btn.setTextSize(10.5f);
+        btn.setTextColor(0xFFFFFFFF);
+        btn.setTypeface(UiFont.get(this, R.string.font_medium));
+        btn.setGravity(android.view.Gravity.CENTER);
+        btn.setIncludeFontPadding(false);
+        btn.setPadding(Math.round(14 * density), Math.round(7 * density),
+                Math.round(14 * density), Math.round(7 * density));
+        btn.setFocusable(true);
+        btn.setClickable(true);
+        btn.setVisibility(View.GONE);
+        btn.setBackground(new LiquidGlass.PillDrawable(btn, density));
+        LiquidGlass.register(btn);
+        btn.setOnFocusChangeListener((v, hasFocus) -> {
+            v.animate().scaleX(hasFocus ? 1.08f : 1f).scaleY(hasFocus ? 1.08f : 1f).setDuration(120).start();
+            btn.setTextColor(hasFocus ? 0xFFFFFC00 : 0xFFFFFFFF);
+        });
+        btn.setOnClickListener(v -> {
+            if (hybridMapView != null) hybridMapView.cycleMapStyle();
+            v.playSoundEffect(android.view.SoundEffectConstants.CLICK);
+        });
+        btn.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && btnMapToggle != null) {
+                return btnMapToggle.requestFocus();
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                View settingsBtn = findViewById(R.id.btnSettings);
+                if (settingsBtn != null) return settingsBtn.requestFocus();
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                return true;
+            }
+            return false;
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.END);
+        lp.topMargin = Math.round(20 * density);
+        lp.setMarginEnd(Math.round(20 * density));
+        root.addView(btn, lp);
+        return btn;
+    }
+
+    private boolean handleZoomControlKey(int idx, int keyCode, KeyEvent event) {
+        if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            if (idx == 0) {
+                if (btnMapStyle != null && btnMapStyle.getVisibility() == View.VISIBLE) {
+                    return btnMapStyle.requestFocus();
+                }
+                View settingsBtn = findViewById(R.id.btnSettings);
+                if (settingsBtn != null) return settingsBtn.requestFocus();
+                return true;
+            }
+            if (idx == 1 && btnMapToggle != null) return btnMapToggle.requestFocus();
+            if (idx == 2 && btnZoomIn != null) return btnZoomIn.requestFocus();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (idx == 0 && btnZoomIn != null) return btnZoomIn.requestFocus();
+            if (idx == 1 && btnZoomOut != null) return btnZoomOut.requestFocus();
+            focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            if (earthWallpaper != null && earthWallpaper.isMapMode() && hybridMapView != null) {
+                return hybridMapView.focusNearestOrFirst();
+            }
+            if (globePinOverlay != null && globePinOverlay.hasVisibleMarkers()) {
+                return globePinOverlay.focusFirstVisibleMarker();
+            }
+            if (earthWallpaper != null && earthWallpaper.isZoomedIn()) {
+                earthWallpaper.panBy(0, -1);
+                return true;
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (earthWallpaper != null && earthWallpaper.isZoomedIn()) {
+                earthWallpaper.panBy(0, 1);
+            }
+            return true;
+        }
+        return false;
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (earthWallpaper != null && earthWallpaper.handleBackReset()) {
+            focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+            return;
+        }
+        if (globePinOverlay != null && globePinOverlay.hasFocus()) {
+            focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+            return;
+        }
         if (islamicHome != null) {
             islamicHome.show();   // from the apps, Back is the way to the Islamic Home
             return;
@@ -2291,7 +2469,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         header.getLocationInWindow(at);
         root.getLocationInWindow(base);
         float top = Math.max(at[1] - base[1] + header.getHeight(),
-                findViewById(R.id.leftBlock).getBottom() + 26 * density);
+                findViewById(R.id.leftBlock).getBottom() + 14 * density);
         dashboard.place(top, titleTop);
         dashboard.show(racePanel.getVisibility() != View.VISIBLE);
     }
@@ -2508,9 +2686,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int count = adapter.appCount();
         int target;
         if (singleRow) {
-            // One row: Up leaves for the top bar, Down has nowhere to go, and Left/Right walk the whole row,
-            // stopping at its two ends (the default focus search scrolls the row to the next tile).
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return false;
+            // One row: Up enters interactive Map/Friend Pins or Zoom controls (or top bar), Down stays on dock.
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (earthWallpaper != null && earthWallpaper.isMapMode() && hybridMapView != null) {
+                    return hybridMapView.focusNearestOrFirst();
+                }
+                if (earthWallpaper != null && globePinOverlay != null
+                        && globePinOverlay.getVisibility() == View.VISIBLE
+                        && globePinOverlay.hasVisibleMarkers()) {
+                    return globePinOverlay.focusFirstVisibleMarker();
+                }
+                if (earthWallpaper != null && position >= adapter.focusablePosition(count - 1)
+                        && btnZoomOut != null && btnZoomOut.getVisibility() == View.VISIBLE) {
+                    return btnZoomOut.requestFocus();
+                }
+                return false;
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true;
             boolean forward = rtlAppGrid ? keyCode == KeyEvent.KEYCODE_DPAD_LEFT : keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
             int last = adapter.focusablePosition(count - 1);
@@ -2608,6 +2799,119 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         lp.bottomMargin = 0;
         buttons.setLayoutParams(lp);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
+    }
+
+    /** Centered floating Liquid Glass top bar: [City/Temp pill] [Clock | Date pill] [Icon cluster] + 2 glass cards. */
+    private void cornerGlassHeader() {
+        RelativeLayout header = (RelativeLayout) clockBlock.getParent();
+        LinearLayout outer = (LinearLayout) header.getParent();
+        outer.setPaddingRelative(Math.round(24 * density), Math.round(12 * density), Math.round(24 * density), 0);
+        grid.setPaddingRelative(Math.round(32 * density), grid.getPaddingTop(),
+                Math.round(32 * density), grid.getPaddingBottom());
+
+        int pillH = Math.round(38 * density);
+
+        // Build compact floating glass widgets (inline city/temp pill + 2 cards below).
+        if (glassTopStrip == null) {
+            glassTopStrip = new GlassTopStrip(this, root);
+        }
+
+        // Convert header into a centered horizontal capsule row.
+        LinearLayout centeredBar = new LinearLayout(this);
+        centeredBar.setOrientation(LinearLayout.HORIZONTAL);
+        centeredBar.setGravity(Gravity.CENTER_VERTICAL);
+        centeredBar.setClipChildren(false);
+        centeredBar.setClipToPadding(false);
+
+        // Look up children BEFORE detaching clockBlock from header.
+        TextView clockView = clockBlock.findViewById(R.id.clock);
+        TextView ampmView = clockBlock.findViewById(R.id.ampm);
+        View divider = clockBlock.findViewById(R.id.clockDivider);
+        TextView dateView = clockBlock.findViewById(R.id.date);
+
+        LinearLayout buttons = header.findViewById(R.id.topButtons);
+        header.removeView(clockBlock);
+        header.removeView(buttons);
+
+        // 1. Left pill: City + live temp
+        LinearLayout locPill = glassTopStrip.getTopLocationPill();
+        LinearLayout.LayoutParams lpp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, pillH);
+        lpp.setMarginEnd(Math.round(10 * density));
+        centeredBar.addView(locPill, lpp);
+
+        // 2. Center pill: Clock | Date
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, pillH);
+        clp.setMarginEnd(Math.round(10 * density));
+        clockBlock.setLayoutParams(clp);
+        ((LinearLayout) clockBlock).setGravity(Gravity.CENTER_VERTICAL);
+        int hPad = Math.round(14 * density);
+        clockBlock.setPadding(hPad, 0, hPad, 0);
+        clockBlock.setBackground(new LiquidGlass.PillDrawable(clockBlock, density));
+
+        clockView.setTextSize(17f);
+        ampmView.setTextSize(9.5f);
+        ampmView.setPadding(0, 0, 0, 0);
+        ((LinearLayout.LayoutParams) ampmView.getLayoutParams()).bottomMargin = 0;
+        ((LinearLayout.LayoutParams) ampmView.getLayoutParams()).gravity = Gravity.CENTER_VERTICAL;
+
+        LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) divider.getLayoutParams();
+        dlp.height = Math.round(14 * density);
+        dlp.setMargins(Math.round(8 * density), 0, Math.round(8 * density), 0);
+        divider.setLayoutParams(dlp);
+
+        dateView.setTextSize(10.5f);
+        dateView.setSingleLine(true);
+        View dateCol = (View) dateView.getParent();
+        LinearLayout.LayoutParams colp = (LinearLayout.LayoutParams) dateCol.getLayoutParams();
+        colp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        colp.weight = 0f;
+        dateCol.setLayoutParams(colp);
+        LinearLayout.LayoutParams dateLp = (LinearLayout.LayoutParams) dateView.getLayoutParams();
+        dateLp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        dateView.setLayoutParams(dateLp);
+        View clockRow = (View) clockView.getParent();
+        clockRow.getLayoutParams().width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        centeredBar.addView(clockBlock);
+
+        // 3. Right pill cluster: quick action icons inside a subtle frosted capsule.
+        GradientDrawable clusterBg = new GradientDrawable();
+        clusterBg.setColor(0x38081020);
+        clusterBg.setCornerRadius(pillH / 2f);
+        clusterBg.setStroke(Math.max(1, Math.round(density)), 0x38FFFFFF);
+        buttons.setBackground(clusterBg);
+        int bPad = Math.round(3 * density);
+        buttons.setPadding(bPad, 0, bPad, 0);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        // Tighten child pill spacing inside the shared capsule.
+        int iconPad = Math.round(5 * density);
+        for (int i = 0; i < buttons.getChildCount(); i++) {
+            View child = buttons.getChildAt(i);
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
+            mlp.setMarginStart(i == 0 ? 0 : Math.round(4 * density));
+            mlp.height = Math.round(32 * density);
+            if (child.getWidth() == Math.round(42 * density) || mlp.width == Math.round(42 * density)) {
+                mlp.width = Math.round(32 * density);
+                child.setPaddingRelative(iconPad, 0, iconPad, 0);
+            } else {
+                child.setPaddingRelative(Math.round(11 * density), 0, Math.round(12 * density), 0);
+            }
+            if (child instanceof TextView) {
+                ((TextView) child).setTextSize(12.5f);
+            }
+            child.setLayoutParams(mlp);
+        }
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, pillH);
+        centeredBar.addView(buttons, blp);
+
+        RelativeLayout.LayoutParams barLp = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        header.addView(centeredBar, barLp);
+
+        glassTopStrip.placeBelow(header);
     }
 
     /** With the date below, keep the icons beside the clock rather than beside the last date line. */

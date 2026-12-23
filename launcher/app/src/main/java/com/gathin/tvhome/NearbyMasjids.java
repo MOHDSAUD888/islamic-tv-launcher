@@ -122,12 +122,18 @@ final class NearbyMasjids {
         return Math.round(metres / 1000) + " km";
     }
 
+    static void invalidate() {
+        places = null;
+        fetchedAt = 0;
+        failedAt = 0;
+    }
+
     /**
-     * Where the TV is: home_latitude and home_longitude from res/values/home.xml, a file kept out of git so a home's
-     * exact place never goes into a commit; without it, config.xml's latitude and longitude, as for the prayer times.
-     * Not Android's last location: a TV has no GPS, and its guess from the Wi-Fi network was kept for hours.
+     * Where the TV is: a city chosen in Islamic settings, else home_latitude and home_longitude from
+     * res/values/home.xml, else config.xml's latitude and longitude.
      */
     static double[] here(Context ctx) {
+        if (Salah.hasCustomLocation(ctx)) return new double[]{Salah.lat(ctx), Salah.lon(ctx)};
         double[] home = pair(ctx, "home_latitude", "home_longitude");
         if (home != null) return home;
         double[] city = pair(ctx, "latitude", "longitude");

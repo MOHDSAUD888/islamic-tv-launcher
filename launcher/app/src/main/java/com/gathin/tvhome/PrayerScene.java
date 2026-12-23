@@ -39,8 +39,8 @@ final class PrayerScene extends Drawable implements Runnable {
     private LinearGradient sky;
     private float w, h, u;   // u: the size things are drawn at, the shorter side
     private boolean next;
-    /** The scenes' frame, in ms: 15 a second. MasjidBoard times its other changes to these frames. */
-    static final long STEP = 66;
+    /** The scenes' frame, in ms: ~8 a second. MasjidBoard times its other changes to these frames. */
+    static final long STEP = 120;
 
     PrayerScene(int kind, float density) {
         this.kind = kind;

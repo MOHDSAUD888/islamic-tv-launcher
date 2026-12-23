@@ -24,10 +24,15 @@ public class ClockActivity extends Activity {
     @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.dream_clock);
-        ClockFormat.apply(getWindow().getDecorView(), Config.load(this).clockFormat);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE);
+        if (getResources().getBoolean(R.bool.islamic_theme)) {
+            setContentView(new MasjidBoard(this));
+            Salah.schedule(this);
+            return;
+        }
+        setContentView(R.layout.dream_clock);
+        ClockFormat.apply(getWindow().getDecorView(), Config.load(this).clockFormat);
         scene = new ClockScene(getWindow().getDecorView());
         scene.useHomeWallpaper(this);
     }
@@ -35,12 +40,12 @@ public class ClockActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        scene.start();
+        if (scene != null) scene.start();
     }
 
     @Override
     protected void onPause() {
-        scene.stop();
+        if (scene != null) scene.stop();
         super.onPause();
         finish();   // never left behind in the back stack
     }

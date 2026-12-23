@@ -1,6 +1,8 @@
 package com.gathin.tvhome;
 
+import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -44,6 +46,19 @@ final class IslamicArt {
     /** The verse for a day, counted in days since 1970 in local time. */
     static String[] verseOn(long localDay) {
         return VERSES[(int) Math.floorMod(localDay, (long) VERSES.length)];
+    }
+
+    /** Decodes a resource downsampled to fit reqW x reqH so a 192 MB TV heap does not hold full-res camera photos. */
+    static Bitmap decodeSampled(Resources res, int resId, int reqW, int reqH, boolean mutable) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeResource(res, resId, bounds);
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= reqW && bounds.outHeight / (sample * 2) >= reqH) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        opts.inMutable = mutable;
+        return BitmapFactory.decodeResource(res, resId, opts);
     }
 
     /** The backdrop, the size of the screen. A few milliseconds; the caller keeps the picture. */

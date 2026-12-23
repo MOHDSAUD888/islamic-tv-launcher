@@ -39,12 +39,16 @@ final class MonthView extends View {
     }
 
     void show(Calendar now) {
+        show(now, hijriOffset);
+    }
+
+    void show(Calendar now, int offset) {
         Calendar c = (Calendar) now.clone();
         today = c.get(Calendar.DAY_OF_MONTH);
         days = c.getActualMaximum(Calendar.DAY_OF_MONTH);
         c.set(Calendar.DAY_OF_MONTH, 1);
         first = c.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY;
-        for (int i = 1; i <= days; i++, c.add(Calendar.DAY_OF_MONTH, 1)) kind[i] = Events.kind(c, hijriOffset);
+        for (int i = 1; i <= days; i++, c.add(Calendar.DAY_OF_MONTH, 1)) kind[i] = Events.kind(c, offset);
         invalidate();
     }
 

@@ -814,6 +814,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             IconVisibilityNotification.cancel(app)
         }
         val profile = sessionStore.loadProfile()
+        if (profile != null && firebaseRepo.isConfigured()) {
+            val deviceId = sessionStore.getDeviceId()
+            if (!sessionStore.isDeviceIdSynced(deviceId)) {
+                viewModelScope.launch {
+                    firebaseRepo.upsertRegistryProfile(profile)
+                }
+            }
+        }
         if (profile != null && profile.isSharingLocation && hasForegroundLocation()) {
             runCatching {
                 LocationTrackingService.start(app)

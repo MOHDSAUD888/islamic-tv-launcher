@@ -30,6 +30,21 @@
         android:layout_height="match_parent"
         android:alpha="0" />
 
+    <!-- Extreme-zoom Hybrid Satellite + Street Map (Snap Map style, toggles seamlessly with 3D Globe). -->
+    <com.gathin.tvhome.HybridMapView
+        android:id="@+id/hybridMapView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- Live Friend Globe Emoji/Avatar pins and focus overlay (earth_wallpaper). -->
+    <com.gathin.tvhome.GlobePinOverlayView
+        android:id="@+id/globePinOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/globe_pins"
+        android:visibility="gone" />
+
     <!-- Race-weekend panel (a theme's race_calendar, see RaceWeekend): in the free space under the clock,
          shown only from shortly before a weekend's first session until the race is over. Updated once a
          minute with the clock, never animated. -->
@@ -420,6 +435,54 @@
                 android:scrollbars="none"
                 android:descendantFocusability="afterDescendants" />
         </FrameLayout>
+    </LinearLayout>
+
+    <!-- Dark-corner Liquid Glass zoom controls for the interactive Earth globe. -->
+    <LinearLayout
+        android:id="@+id/globeZoomBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="28dp"
+        android:layout_marginBottom="126dp"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btnMapToggle"
+            style="@style/TopButtonIcon"
+            android:layout_marginStart="0dp"
+            android:layout_marginBottom="8dp"
+            android:contentDescription="@string/toggle_map_mode"
+            android:drawableStart="@drawable/ic_layers" />
+
+        <TextView
+            android:id="@+id/btnZoomIn"
+            style="@style/TopButtonIcon"
+            android:layout_marginStart="0dp"
+            android:layout_marginBottom="8dp"
+            android:contentDescription="@string/zoom_in"
+            android:drawableStart="@drawable/ic_zoom_in" />
+
+        <TextView
+            android:id="@+id/btnZoomOut"
+            style="@style/TopButtonIcon"
+            android:layout_marginStart="0dp"
+            android:contentDescription="@string/zoom_out"
+            android:drawableStart="@drawable/ic_zoom_out" />
+
+        <TextView
+            android:id="@+id/globeZoomBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="#CCFFFFFF"
+            android:textSize="11sp"
+            android:fontFamily="@string/font_medium"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- The single floating glass highlight that springs between tiles. -->

@@ -80,13 +80,16 @@ public class AdhanActivity extends Activity {
     private int lit = -1;
     private TextView[] phrase;
     private int[] starts = STARTS_MS;
-    private LinearLayout current, words;
+    private LinearLayout current, words, columns;
     private TextView meaning;
     private final Runnable follow = this::follow;
+    private final Runnable closeDua = this::finishAfterDua;
     private int shown = -1;
     private MediaPlayer player;
     private AudioManager audio;
     private AudioFocusRequest focus;
+    private int savedVolume = -1;
+    private boolean fadeFajr;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -120,7 +123,7 @@ public class AdhanActivity extends Activity {
         words.setGravity(Gravity.CENTER);
         current.addView(words, new LinearLayout.LayoutParams(-2, -2));
         meaning = line(current, "", 22, 0xFFF0DFA8, 20);
-        LinearLayout columns = new LinearLayout(this);
+        columns = new LinearLayout(this);
         side.addView(columns, new LinearLayout.LayoutParams(-2, -2));
         int half = phrases.length / 2;
         for (int c = 1; c >= 0; c--) {   // the first half on the right
@@ -135,6 +138,16 @@ public class AdhanActivity extends Activity {
         setContentView(page);
 
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        int targetPct = Salah.azanVolume(this);
+        if (targetPct >= 0) {
+            try {
+                savedVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(max * targetPct / 100f), 0);
+            } catch (SecurityException ignored) {
+                savedVolume = -1;
+            }
+        }
         AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attrs).build();
@@ -142,13 +155,23 @@ public class AdhanActivity extends Activity {
         player = custom(path, attrs);
         if (player == null) player = MediaPlayer.create(this, R.raw.adhan, attrs, audio.generateAudioSessionId());
         if (player == null) {
+            releaseAudio();
             finish();
             return;
         }
+        if (i == 0 && Salah.fajrFadeIn(this)) {
+            fadeFajr = true;
+            player.setVolume(0.08f, 0.08f);
+        }
         player.setOnCompletionListener(mp -> {
-            // Turned on from standby for the azan and left to play out: back to standby. Back on the way keeps it on.
-            if (getIntent().getBooleanExtra("standby", false)) Salah.sleepSoon(this);
-            finish();
+            releaseAudio();
+            if (Salah.afterAzanDua(this)) {
+                showPostAzanDua();
+            } else {
+                // Turned on from standby for the azan and left to play out: back to standby. Back on the way keeps it on.
+                if (getIntent().getBooleanExtra("standby", false)) Salah.sleepSoon(this);
+                finish();
+            }
         });
         player.start();
         follow();
@@ -236,6 +259,11 @@ public class AdhanActivity extends Activity {
     private void follow() {
         if (player == null) return;
         int pos = player.getCurrentPosition(), k = 0;
+        if (fadeFajr) {
+            float v = Math.min(1f, 0.08f + 0.92f * pos / 6000f);
+            player.setVolume(v, v);
+            if (v >= 1f) fadeFajr = false;
+        }
         while (k + 1 < starts.length && starts[k + 1] <= pos) k++;
         if (k != shown) {
             if (shown >= 0) {
@@ -282,7 +310,7 @@ public class AdhanActivity extends Activity {
         android.util.DisplayMetrics m = a.getResources().getDisplayMetrics();
         int w = m.widthPixels, h = m.heightPixels;
         Bitmap page = IslamicArt.wallpaper(w, h);
-        Bitmap pic = BitmapFactory.decodeResource(a.getResources(), res);
+        Bitmap pic = IslamicArt.decodeSampled(a.getResources(), res, w, h, false);
         float left = w * 0.45f, fade = w * 0.2f;
         float scale = Math.max((w - left) / pic.getWidth(), (float) h / pic.getHeight());
         float sw = (w - left) / scale, sh = h / scale;
@@ -375,7 +403,7 @@ public class AdhanActivity extends Activity {
             col.setGravity(Gravity.CENTER_HORIZONTAL);
             col.setPadding(dp(7), 0, dp(7), 0);
             arabic[w] = line(col, ar[w], 30, IslamicArt.GOLD, 0);
-            line(col, ur[w], 14, 0xE6FFFFFF, 8);
+            line(col, w < ur.length ? ur[w] : "", 14, 0xE6FFFFFF, 8);
             words.addView(col);
         }
         meaning.setText(meanings[k]);
@@ -416,12 +444,61 @@ public class AdhanActivity extends Activity {
     protected void onStop() {
         super.onStop();
         if (!inFront) return;   // the screensaver still closing over the page as it opened, not a leave
+        releaseAudio();
+        finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseAudio();
+        super.onDestroy();
+    }
+
+    private void showPostAzanDua() {
+        columns.setVisibility(android.view.View.GONE);
+        words.removeAllViews();
+        words.setOrientation(LinearLayout.VERTICAL);
+        line(words, "DUA AFTER AZAN", 13, IslamicArt.GOLD, 0);
+        TextView ar = line(words,
+                "اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ،\n"
+                        + "آتِ مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ،\n"
+                        + "وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ",
+                24, 0xFFFFFFFF, 14);
+        ar.setLineSpacing(dp(6), 1f);
+        meaning.setText("Ae Allah! Is mukammal pukaar aur qayam hone wali namaz ke Rab, "
+                + "Muhammad ﷺ ko Waseela aur Fazeelat ata farma, aur unhe Maqam-e-Mahmood par pahuncha jiska Tune waada kiya hai.");
+        meaning.setTextSize(17);
+        current.setAlpha(0f);
+        current.animate().alpha(1f).setDuration(500).start();
+        meaning.postDelayed(closeDua, 15_000);
+    }
+
+    private void finishAfterDua() {
+        if (getIntent().getBooleanExtra("standby", false)) Salah.sleepSoon(this);
+        finish();
+    }
+
+    private void releaseAudio() {
+        if (meaning != null) meaning.removeCallbacks(closeDua);
+        if (phrase != null) {
+            for (TextView t : phrase) if (t != null) t.removeCallbacks(follow);
+        }
         if (player != null) {
-            for (TextView t : phrase) t.removeCallbacks(follow);
             player.release();
             player = null;
         }
-        audio.abandonAudioFocusRequest(focus);
-        finish();
+        if (audio != null) {
+            if (savedVolume >= 0) {
+                try {
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0);
+                } catch (SecurityException ignored) {
+                }
+                savedVolume = -1;
+            }
+            if (focus != null) {
+                audio.abandonAudioFocusRequest(focus);
+                focus = null;
+            }
+        }
     }
 }

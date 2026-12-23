@@ -70,6 +70,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="com.gathin.tvhome.category.DOCK_CARD" />
         </intent>
+        <intent>
+            <action android:name="android.service.dreams.DreamService" />
+        </intent>
         <!-- stock_home_redirect: HomeKeyService looks up the stock launcher's HOME activity. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -167,6 +170,13 @@
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:label="Live Satellite"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".EarthActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:label="Live Friends Globe"
             android:screenOrientation="landscape" />
 
         <activity

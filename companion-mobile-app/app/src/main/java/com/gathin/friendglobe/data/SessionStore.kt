@@ -1,11 +1,15 @@
 package com.gathin.friendglobe.data
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.provider.Settings
+import java.util.UUID
 
 /** Local persistence for profile, emoji, vehicle, writeToken, and live tracking telemetry. */
 class SessionStore(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadProfile(): UserProfile? {
         val rawId = prefs.getString(KEY_ID, null)?.takeIf { it.isNotBlank() } ?: return null
@@ -66,6 +70,27 @@ class SessionStore(context: Context) {
 
     fun setSharingEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SHARING, enabled).apply()
+    }
+
+    @SuppressLint("HardwareIds")
+    fun getDeviceId(): String {
+        val androidId = runCatching {
+            Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        }.getOrDefault("")
+        val hashed = UserPayloadValidator.hashDeviceId(androidId)
+        if (hashed.isNotEmpty()) return hashed
+        val existing = prefs.getString(KEY_FALLBACK_DEVICE_ID, null)?.let(UserPayloadValidator::sanitizeDeviceId)
+        if (!existing.isNullOrEmpty()) return existing
+        val created = UUID.randomUUID().toString().replace("-", "").take(32)
+        prefs.edit().putString(KEY_FALLBACK_DEVICE_ID, created).apply()
+        return created
+    }
+
+    fun isDeviceIdSynced(deviceId: String): Boolean =
+        deviceId.isNotEmpty() && prefs.getString(KEY_SYNCED_DEVICE_ID, null) == deviceId
+
+    fun setDeviceIdSynced(deviceId: String) {
+        prefs.edit().putString(KEY_SYNCED_DEVICE_ID, deviceId).apply()
     }
 
     fun isAutoStartDone(): Boolean = prefs.getBoolean(KEY_AUTOSTART_DONE, false)
@@ -138,5 +163,7 @@ class SessionStore(context: Context) {
         const val KEY_UPDATED = "last_updated"
         const val KEY_AUTOSTART_DONE = "autostart_done"
         const val KEY_RECENTS_LOCK_DONE = "recents_lock_done"
+        const val KEY_FALLBACK_DEVICE_ID = "fallback_device_id"
+        const val KEY_SYNCED_DEVICE_ID = "synced_device_id"
     }
 }

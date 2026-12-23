@@ -3,6 +3,7 @@ package com.gathin.friendglobe.location
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -22,7 +23,7 @@ import kotlin.coroutines.resume
 
 /**
  * WorkManager safety watchdog: restarts {@link LocationTrackingService} if the OS stopped it
- * during deep Doze and sends a fresh location ping every 15 minutes as backup.
+ * during deep Doze and sends a fresh location/status ping every 15 minutes as backup.
  */
 class LocationSyncWorker(
     appContext: Context,
@@ -41,32 +42,46 @@ class LocationSyncWorker(
         }
 
         runCatching { LocationTrackingService.start(applicationContext) }
+            .onFailure { Log.w(TAG, "FGS restart blocked/failed in worker", it) }
 
-        val loc = fetchCurrentLocation() ?: return Result.retry()
+        val dev = DeviceStatusHelper.readState(applicationContext)
+        val loc = if (dev.gpsEnabled) fetchCurrentLocation() else null
+        val lat: Double
+        val lng: Double
+        val speedKmh: Double
+        val bearing: Double
+        val acc: Int
+        if (loc != null) {
+            lat = loc.latitude
+            lng = loc.longitude
+            speedKmh = if (loc.hasSpeed() && loc.speed >= 0f) loc.speed * 3.6 else 0.0
+            bearing = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0
+            acc = if (loc.hasAccuracy()) loc.accuracy.toInt() else 0
+        } else if (hasCachedCoordinates(profile.lat, profile.lng)) {
+            // Fall back to last known coords so TV still receives live gps/chg/batt/network state.
+            lat = profile.lat
+            lng = profile.lng
+            speedKmh = 0.0
+            bearing = 0.0
+            acc = 0
+        } else {
+            // Never return Result.retry() on a 15-min PeriodicWorkRequest (exponential backoff stalls backup sync).
+            Log.w(TAG, "No live or cached location available in worker")
+            return Result.success()
+        }
+
         val now = System.currentTimeMillis()
-        val speedKmh = if (loc.hasSpeed() && loc.speed >= 0f) loc.speed * 3.6 else 0.0
-        val bearing = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0
-        val acc = if (loc.hasAccuracy()) loc.accuracy.toInt() else 0
         val batt = LocationTrackingService.readBatteryPercent(applicationContext)
         val charging = LocationTrackingService.readCharging(applicationContext)
         val ringer = LocationTrackingService.readRingerMode(applicationContext)
         val bt = BluetoothStatusHelper.readState(applicationContext)
         val btInt = if (bt == null) -1 else if (bt.connected) 1 else 0
         val btName = bt?.deviceName.orEmpty()
-        val dev = DeviceStatusHelper.readState(applicationContext)
 
-        store.updateTelemetry(
-            loc.latitude, loc.longitude, speedKmh, batt, btInt, btName, now,
-            charging = if (charging) 1 else 0,
-            ringerMode = ringer,
-            wifiOn = if (dev.wifiConnected) 1 else 0,
-            cellOn = if (dev.cellConnected) 1 else 0,
-            gpsOn = if (dev.gpsEnabled) 1 else 0
-        )
         val push = FirebaseUserRepository(applicationContext).pushLocationPing(
             profile = profile,
-            lat = loc.latitude,
-            lng = loc.longitude,
+            lat = lat,
+            lng = lng,
             speedKmh = speedKmh,
             bearingDeg = bearing,
             accuracyM = acc,
@@ -79,7 +94,19 @@ class LocationSyncWorker(
             cellConnected = dev.cellConnected,
             gpsEnabled = dev.gpsEnabled
         )
-        return if (push.isSuccess) Result.success() else Result.retry()
+        if (push.isSuccess) {
+            store.updateTelemetry(
+                lat, lng, speedKmh, batt, btInt, btName, now,
+                charging = if (charging) 1 else 0,
+                ringerMode = ringer,
+                wifiOn = if (dev.wifiConnected) 1 else 0,
+                cellOn = if (dev.cellConnected) 1 else 0,
+                gpsOn = if (dev.gpsEnabled) 1 else 0
+            )
+        } else {
+            Log.w(TAG, "Worker push failed", push.exceptionOrNull())
+        }
+        return Result.success()
     }
 
     private suspend fun fetchCurrentLocation(): android.location.Location? {
@@ -98,7 +125,13 @@ class LocationSyncWorker(
     }
 
     companion object {
+        private const val TAG = "LocationSyncWorker"
         private const val WORK_NAME = "friend_globe_periodic_location"
+
+        internal fun hasCachedCoordinates(lat: Double, lng: Double): Boolean =
+            lat.isFinite() && lng.isFinite() &&
+                lat in -90.0..90.0 && lng in -180.0..180.0 &&
+                (lat != 0.0 || lng != 0.0)
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()

@@ -52,11 +52,21 @@ class UserLocationPayloadTest {
     fun buildRegistryAndPingMatchOwnTracksSchema() {
         val token = UserPayloadValidator.generateWriteToken()
         assertEquals(36, token.length)
+        val devHash = UserPayloadValidator.hashDeviceId("A1B2C3D4E5F60708")
+        assertEquals(32, devHash.length)
+        assertEquals(devHash, UserPayloadValidator.hashDeviceId("  a1b2c3d4e5f60708 "))
+        assertEquals("", UserPayloadValidator.hashDeviceId("9774d56d682e549c"))
+        val regWithDev = UserPayloadValidator.buildRegistryMap(
+            "Saud Khan", "\uD83E\uDD81", "bike", token, true, 100L, deviceId = devHash
+        )
+        assertEquals(devHash, regWithDev["deviceId"])
+
         val reg = UserPayloadValidator.buildRegistryMap("Saud Khan", "\uD83E\uDD81", "bike", token, true, 100L)
         assertEquals("Saud Khan", reg["displayName"])
         assertEquals("\uD83E\uDD81", reg["emoji"])
         assertEquals("bike", reg["vehiclePref"])
         assertEquals(true, reg["isSharingLocation"])
+        assertEquals(null, reg["deviceId"])
 
         val ping = UserPayloadValidator.buildLocationPing(
             displayName = "Saud Khan",

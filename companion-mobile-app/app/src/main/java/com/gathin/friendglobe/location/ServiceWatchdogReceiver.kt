@@ -7,11 +7,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.gathin.friendglobe.data.FirebaseUserRepository
 import com.gathin.friendglobe.data.SessionStore
+import com.gathin.friendglobe.data.UserProfile
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -22,8 +25,8 @@ import kotlinx.coroutines.launch
 /**
  * Doze-friendly 5-minute AlarmManager watchdog (no exact-alarm permission required):
  * 1. Restarts {@link LocationTrackingService} if OEM killer stopped it.
- * 2. Even if Android 12+ blocks background FGS restart, pushes a fresh GPS fix directly
- *    via goAsync() so the friend stays live on the TV map.
+ * 2. Even if Android 12+ blocks background FGS restart, pushes a fresh GPS fix (or cached
+ *    coordinates with fresh telemetry when GPS is off/unavailable) directly via goAsync().
  */
 class ServiceWatchdogReceiver : BroadcastReceiver() {
 
@@ -43,7 +46,9 @@ class ServiceWatchdogReceiver : BroadcastReceiver() {
 
         // Try restarting the foreground service (succeeds whenever Doze-whitelisted).
         runCatching { LocationTrackingService.start(appContext) }
+            .onFailure { Log.w(TAG, "Watchdog FGS restart blocked/failed", it) }
         runCatching { LocationSyncWorker.schedule(appContext) }
+            .onFailure { Log.w(TAG, "Watchdog worker schedule failed", it) }
 
         // If last push is still fresh (< 90s), skip redundant GPS fix.
         val now = System.currentTimeMillis()
@@ -52,9 +57,8 @@ class ServiceWatchdogReceiver : BroadcastReceiver() {
         }
 
         val pending = goAsync()
-        val client = LocationServices.getFusedLocationProviderClient(appContext)
-        val cts = CancellationTokenSource()
         val finishOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+        val cts = CancellationTokenSource()
         fun done() {
             if (finishOnce.compareAndSet(false, true)) {
                 runCatching { cts.cancel() }
@@ -62,59 +66,98 @@ class ServiceWatchdogReceiver : BroadcastReceiver() {
             }
         }
 
+        if (!DeviceStatusHelper.isGpsEnabled(appContext)) {
+            pushTelemetryAndFinish(appContext, store, profile, loc = null, ::done)
+            return
+        }
+
+        val client = LocationServices.getFusedLocationProviderClient(appContext)
         try {
             client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
                 .addOnSuccessListener { loc ->
-                    if (loc == null) {
-                        done()
-                        return@addOnSuccessListener
-                    }
-                    val ts = System.currentTimeMillis()
-                    val speedKmh = if (loc.hasSpeed() && loc.speed >= 0f) loc.speed * 3.6 else 0.0
-                    val bearing = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0
-                    val acc = if (loc.hasAccuracy()) loc.accuracy.toInt() else 0
-                    val batt = LocationTrackingService.readBatteryPercent(appContext)
-                    val charging = LocationTrackingService.readCharging(appContext)
-                    val ringer = LocationTrackingService.readRingerMode(appContext)
-                    val bt = BluetoothStatusHelper.readState(appContext)
-                    val btInt = if (bt == null) -1 else if (bt.connected) 1 else 0
-                    val btName = bt?.deviceName.orEmpty()
-                    val dev = DeviceStatusHelper.readState(appContext)
+                    pushTelemetryAndFinish(appContext, store, profile, loc, ::done)
+                }
+                .addOnFailureListener { err ->
+                    Log.w(TAG, "Watchdog location fetch failed; using cache", err)
+                    pushTelemetryAndFinish(appContext, store, profile, loc = null, ::done)
+                }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Watchdog location SecurityException; using cache", e)
+            pushTelemetryAndFinish(appContext, store, profile, loc = null, ::done)
+        }
+    }
 
+    private fun pushTelemetryAndFinish(
+        appContext: Context,
+        store: SessionStore,
+        profile: UserProfile,
+        loc: Location?,
+        done: () -> Unit
+    ) {
+        val lat: Double
+        val lng: Double
+        val speedKmh: Double
+        val bearing: Double
+        val acc: Int
+        if (loc != null) {
+            lat = loc.latitude
+            lng = loc.longitude
+            speedKmh = if (loc.hasSpeed() && loc.speed >= 0f) loc.speed * 3.6 else 0.0
+            bearing = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0
+            acc = if (loc.hasAccuracy()) loc.accuracy.toInt() else 0
+        } else if (LocationSyncWorker.hasCachedCoordinates(profile.lat, profile.lng)) {
+            lat = profile.lat
+            lng = profile.lng
+            speedKmh = 0.0
+            bearing = 0.0
+            acc = 0
+        } else {
+            done()
+            return
+        }
+
+        val ts = System.currentTimeMillis()
+        val batt = LocationTrackingService.readBatteryPercent(appContext)
+        val charging = LocationTrackingService.readCharging(appContext)
+        val ringer = LocationTrackingService.readRingerMode(appContext)
+        val bt = BluetoothStatusHelper.readState(appContext)
+        val btInt = if (bt == null) -1 else if (bt.connected) 1 else 0
+        val btName = bt?.deviceName.orEmpty()
+        val dev = DeviceStatusHelper.readState(appContext)
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val push = FirebaseUserRepository(appContext).pushLocationPing(
+                    profile = profile,
+                    lat = lat,
+                    lng = lng,
+                    speedKmh = speedKmh,
+                    bearingDeg = bearing,
+                    accuracyM = acc,
+                    batteryPct = batt,
+                    btConnected = bt?.connected,
+                    btName = btName,
+                    charging = charging,
+                    ringerMode = ringer,
+                    wifiConnected = dev.wifiConnected,
+                    cellConnected = dev.cellConnected,
+                    gpsEnabled = dev.gpsEnabled
+                )
+                if (push.isSuccess) {
                     store.updateTelemetry(
-                        loc.latitude, loc.longitude, speedKmh, batt, btInt, btName, ts,
+                        lat, lng, speedKmh, batt, btInt, btName, ts,
                         charging = if (charging) 1 else 0,
                         ringerMode = ringer,
                         wifiOn = if (dev.wifiConnected) 1 else 0,
                         cellOn = if (dev.cellConnected) 1 else 0,
                         gpsOn = if (dev.gpsEnabled) 1 else 0
                     )
-                    CoroutineScope(Dispatchers.IO).launch {
-                        try {
-                            FirebaseUserRepository(appContext).pushLocationPing(
-                                profile = profile,
-                                lat = loc.latitude,
-                                lng = loc.longitude,
-                                speedKmh = speedKmh,
-                                bearingDeg = bearing,
-                                accuracyM = acc,
-                                batteryPct = batt,
-                                btConnected = bt?.connected,
-                                btName = btName,
-                                charging = charging,
-                                ringerMode = ringer,
-                                wifiConnected = dev.wifiConnected,
-                                cellConnected = dev.cellConnected,
-                                gpsEnabled = dev.gpsEnabled
-                            )
-                        } finally {
-                            done()
-                        }
-                    }
+                } else {
+                    Log.w(TAG, "Watchdog push failed", push.exceptionOrNull())
                 }
-                .addOnFailureListener { done() }
-        } catch (_: SecurityException) {
-            done()
+            } finally {
+                done()
+            }
         }
     }
 
@@ -125,6 +168,7 @@ class ServiceWatchdogReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "ServiceWatchdog"
         const val ACTION_WATCHDOG = "com.gathin.friendglobe.WATCHDOG_PING"
         const val ACTION_RESTART_NOW = "com.gathin.friendglobe.RESTART_SERVICE_NOW"
         private const val REQ_WATCHDOG = 4101

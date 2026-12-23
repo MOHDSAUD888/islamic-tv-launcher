@@ -1,5 +1,6 @@
 package com.gathin.friendglobe.data
 
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
 
@@ -76,6 +77,19 @@ object UserPayloadValidator {
         )
     }
 
+    /** Produces a deterministic 32-char lowercase hex hash so raw ANDROID_ID never leaves the device. */
+    fun hashDeviceId(rawId: String): String {
+        val clean = rawId.trim().lowercase(Locale.US)
+        if (clean.isEmpty() || clean == "9774d56d682e549c") return ""
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("friendglobe:$clean".toByteArray(Charsets.UTF_8))
+        return digest.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    /** Sanitizes an already-hashed or persisted deviceId for RTDB validation (<= 64 chars). */
+    fun sanitizeDeviceId(rawId: String): String =
+        rawId.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_-]"), "").take(64)
+
     fun buildRegistryMap(
         displayName: String,
         emoji: String,
@@ -83,7 +97,8 @@ object UserPayloadValidator {
         writeToken: String,
         isSharingLocation: Boolean,
         updatedAtValue: Any,
-        photoData: String = ""
+        photoData: String = "",
+        deviceId: String = ""
     ): Map<String, Any> {
         val safeName = displayName.trim().ifEmpty { "Friend" }.take(64)
         val safeEmoji = emoji.trim().ifEmpty { "\uD83D\uDE0E" }.take(16)
@@ -91,7 +106,8 @@ object UserPayloadValidator {
         val safePhoto = photoData.trim().takeIf {
             it.startsWith("data:image/") && it.length <= 24_000
         }.orEmpty()
-        return mapOf(
+        val safeDeviceId = sanitizeDeviceId(deviceId)
+        val map = mutableMapOf<String, Any>(
             "displayName" to safeName,
             "emoji" to safeEmoji,
             "vehiclePref" to safeVehicle,
@@ -100,6 +116,8 @@ object UserPayloadValidator {
             "isSharingLocation" to isSharingLocation,
             "updatedAt" to updatedAtValue
         )
+        if (safeDeviceId.isNotEmpty()) map["deviceId"] = safeDeviceId
+        return map
     }
 
     fun buildLocationPing(

@@ -21,11 +21,17 @@ import java.util.function.Consumer;
  */
 final class BackgroundApps {
 
+    private static final long TRIM_COOLDOWN_MS = 60_000L;
+    private static long lastTrimAt;
+
     private BackgroundApps() {
     }
 
     /** Ends the background processes of every app on the TV's app list but this one (off the main thread). */
     static void trim(Context context) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastTrimAt < TRIM_COOLDOWN_MS) return;
+        lastTrimAt = now;
         Context app = context.getApplicationContext();
         new Thread(() -> kill(app), "background-apps").start();
     }
@@ -67,6 +73,8 @@ final class BackgroundApps {
             }
         }
         packages.remove(app.getPackageName());
+        String vpn = app.getString(R.string.vpn_app).trim();
+        if (!vpn.isEmpty()) packages.remove(vpn);
         int n = 0;
         for (String p : packages) {
             try {

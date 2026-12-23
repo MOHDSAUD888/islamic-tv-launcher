@@ -18,6 +18,7 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
     private final float density;
     private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glassShade = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
 
     /** Extra band below the tiles for their names (always_show_names), in px. */
@@ -59,13 +60,14 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         this.bandVisible = bandVisible;
         band.setColor(translucent ? 0x8C121014 : (Math.round(opacity * 2.55f) << 24) | 0x141416);
         edge.setStyle(Paint.Style.STROKE);
-        edge.setStrokeWidth(density);
-        edge.setColor(lightGlass ? 0x38FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
+        edge.setStrokeWidth(1.2f * density);
+        edge.setColor(lightGlass ? 0x52FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
+        glassShade.setColor(0x40081020);
     }
 
     /** Draw the band as liquid glass over the blurred background instead of a flat tint. */
     void useLiquidGlass() {
-        liquid = new LiquidGlass.Painter(density, 0.35f);
+        liquid = new LiquidGlass.Painter(density, 0.58f);
     }
 
     /** Concentric corners: the band's radius is the tiles' radius plus the band's padding around them. */
@@ -144,10 +146,13 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
             // sliced square there.
             rect.left = Math.max(rect.left, density);
             rect.right = Math.min(rect.right, parent.getWidth() - density);
+            radius = Math.min(rect.height() * 0.44f, Math.max(radius, 24 * density));
         }
         rect.bottom += namesRoom;
         if (liquid != null) {
+            c.drawRoundRect(rect, radius, radius, glassShade);
             liquid.draw(c, parent, rect, radius);
+            c.drawRoundRect(rect, radius, radius, edge);
             return;
         }
         if (lightGlass && (rect.top != shaderTop || rect.bottom != shaderBottom)) {

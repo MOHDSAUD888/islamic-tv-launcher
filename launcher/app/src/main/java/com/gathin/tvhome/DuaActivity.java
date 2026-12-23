@@ -8,6 +8,7 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -51,10 +52,37 @@ public class DuaActivity extends Activity {
             "تو ہی آگے کرنے والا اور تو ہی پیچھے کرنے والا ہے، تیرے سوا کوئی معبود نہیں۔",
     };
 
+    private static final String[] AZKAR_TITLE = {
+            "Subah & Shaam · Protection",
+            "Sayyidul Istighfar",
+            "Dua After Azan",
+            "Ghar se Nikalne ki Dua",
+            "Masjid me Dakhil hone ki Dua",
+            "Sone se Pehle ki Dua",
+    };
+    private static final String[] AZKAR_ARABIC = {
+            "بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ وَهُوَ السَّمِيعُ الْعَلِيمُ",
+            "اللَّهُمَّ أَنْتَ رَبِّي لَا إِلَٰهَ إِلَّا أَنْتَ، خَلَقْتَنِي وَأَنَا عَبْدُكَ، وَأَنَا عَلَىٰ عَهْدِكَ وَوَعْدِكَ مَا اسْتَطَعْتُ، أَعُوذُ بِكَ مِنْ شَرِّ مَا صَنَعْتُ",
+            "اللَّهُمَّ رَبَّ هَٰذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ",
+            "بِسْمِ اللَّهِ تَوَكَّلْتُ عَلَى اللَّهِ، وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ",
+            "اللَّهُمَّ افْتَحْ لِي أَبْوَابَ رَحْمَتِكَ",
+            "بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا",
+    };
+    private static final String[] AZKAR_MEANING = {
+            "Allah ke naam ke saath jiske naam ke hote hue zameen aur aasmaan me koi cheez nuksan nahi pahuncha sakti, aur Woh sab sunne wala, sab jaanne wala hai. (3x subah-shaam)",
+            "Ae Allah! Tu mera Rab hai, Tere siwa koi ma'bood nahi. Tune mujhe paida kiya aur main Tera banda hoon, apni taaqat ke mutabiq Tere ahd par qayam hoon. (Sahih al-Bukhari)",
+            "Ae Allah! Is mukammal pukaar aur qayam hone wali namaz ke Rab, Muhammad ﷺ ko Waseela aur Fazeelat ata farma aur Maqam-e-Mahmood par pahuncha.",
+            "Allah ke naam se, maine Allah par bharosa kiya; neki karne ki taaqat aur burai se bachne ki himmat sirf Allah hi ki taraf se hai. (Abu Dawud)",
+            "Ae Allah! Mere liye apni rehmat ke darwaze khol de. (Sahih Muslim)",
+            "Ae Allah! Tere hi naam se main sota hoon (marta hoon) aur Tere hi naam se jaagta hoon. (Sahih al-Bukhari)",
+    };
+
     /** One recitation's length and where each part starts in it; the recording may repeat it. */
     private int periodMs = 0;
     private int[] starts = new int[ARABIC.length];
-    private TextView arabic, urdu, count;
+    private String[] itemsArabic = ARABIC, itemsMeaning = URDU, itemsSubtitle;
+    private boolean azkarMode;
+    private TextView arabic, urdu, count, subtitleView;
     private final Runnable follow = this::follow;
     private int shown = -1;
     private MediaPlayer player;
@@ -65,41 +93,55 @@ public class DuaActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        azkarMode = "azkar".equals(getIntent().getStringExtra("mode"));
+        if (azkarMode) {
+            itemsArabic = AZKAR_ARABIC;
+            itemsMeaning = AZKAR_MEANING;
+            itemsSubtitle = AZKAR_TITLE;
+        }
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER_HORIZONTAL);
-        page.setBackground(AdhanActivity.photo(this, R.drawable.azan_tahajjud, 0.5f));
-        double at = Salah.nextTahajjud(this, Waqt.calendar(this));
-        page.addView(AdhanActivity.header(this, "التهجد", "TAHAJJUD", "Dua  ·  " + Dashboard.clock(at)));
+        page.setBackground(AdhanActivity.photo(this, azkarMode ? R.drawable.azan_fajr : R.drawable.azan_tahajjud, 0.5f));
+        if (azkarMode) {
+            page.addView(AdhanActivity.header(this, "الأذكار", "DAILY AZKAR", "Masnoon Duas  ·  ◀ ▶ Next"));
+        } else {
+            double at = Salah.nextTahajjud(this, Waqt.calendar(this));
+            page.addView(AdhanActivity.header(this, "التهجد", "TAHAJJUD", "Dua  ·  " + Dashboard.clock(at)));
+        }
         LinearLayout side = AdhanActivity.textSide(this, page);   // the words on the left, the masjid on the right
-        line(side, "Nafl 2 to 12 rakat (8 is common), in twos   ·   No Farz", 15, 0xE6FFFFFF, R.string.font_regular)
-                .setPadding(0, dp(10), 0, dp(4));
+        subtitleView = line(side, azkarMode ? "" : "Nafl 2 to 12 rakat (8 is common), in twos   ·   No Farz",
+                15, 0xE6FFFFFF, R.string.font_regular);
+        subtitleView.setPadding(0, dp(10), 0, dp(4));
         count = line(side, "", 13, 0x99FFFFFF, R.string.font_regular);
         LinearLayout middle = new LinearLayout(this);
         middle.setOrientation(LinearLayout.VERTICAL);
         middle.setGravity(Gravity.CENTER);
         middle.setPadding(dp(24), 0, dp(16), 0);
         side.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1f));
-        arabic = line(middle, "", 28, 0xFFFFFFFF, R.string.font_regular);
+        arabic = line(middle, "", azkarMode ? 24 : 28, 0xFFFFFFFF, R.string.font_regular);
         arabic.setLineSpacing(dp(8), 1f);
-        urdu = line(middle, "", 22, 0xFFF0DFA8, R.string.font_regular);
+        urdu = line(middle, "", azkarMode ? 18 : 22, 0xFFF0DFA8, R.string.font_regular);
         urdu.setLineSpacing(dp(6), 1f);
-        ((LinearLayout.LayoutParams) urdu.getLayoutParams()).topMargin = dp(22);
-        line(side, "Sahih al-Bukhari   ·   " + AdhanActivity.CREDIT[5], 12, 0x99FFFFFF,
-                R.string.font_regular);
-        line(side, "Press Back to stop", 12, 0x99FFFFFF, R.string.font_regular).setPadding(0, dp(4), 0, dp(12));
+        ((LinearLayout.LayoutParams) urdu.getLayoutParams()).topMargin = dp(20);
+        line(side, (azkarMode ? "Hisn al-Muslim" : "Sahih al-Bukhari") + "   ·   "
+                + AdhanActivity.CREDIT[azkarMode ? 0 : 5], 12, 0x99FFFFFF, R.string.font_regular);
+        line(side, "◀ ▶  Next / Previous   ·   Press Back to close", 12, 0x99FFFFFF, R.string.font_regular)
+                .setPadding(0, dp(4), 0, dp(12));
         setContentView(page);
         show(0);
+        if (azkarMode) return;
 
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attrs).build();
         audio.requestAudioFocus(focus);
+        File src = AUDIO.canRead() ? AUDIO : new File(getExternalFilesDir("Dua"), AUDIO.getName());
         player = new MediaPlayer();
         try {
             player.setAudioAttributes(attrs);
-            player.setDataSource(AUDIO.getPath());
+            player.setDataSource(src.getPath());
             player.prepare();
         } catch (IOException | RuntimeException e) {
             player.release();
@@ -107,7 +149,10 @@ public class DuaActivity extends Activity {
             return;
         }
         timings(player.getDuration());
-        player.setOnCompletionListener(mp -> finish());
+        player.setOnCompletionListener(mp -> {
+            releaseAudio();
+            finish();
+        });
         player.start();
         follow();
     }
@@ -137,16 +182,29 @@ public class DuaActivity extends Activity {
         arabic.postDelayed(follow, 200);
     }
 
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (player == null && (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
+            int delta = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+            int next = (Math.max(0, shown) + delta + itemsArabic.length) % itemsArabic.length;
+            show(next);
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     private void show(int k) {
         if (k == shown) return;
         shown = k;
         arabic.setAlpha(0f);
         urdu.setAlpha(0f);
-        arabic.setText(ARABIC[k]);
-        urdu.setText(URDU[k]);
-        arabic.animate().alpha(1f).setDuration(600).start();
-        urdu.animate().alpha(1f).setDuration(600).setStartDelay(200).start();
-        count.setText((k + 1) + " / " + ARABIC.length);
+        if (itemsSubtitle != null) subtitleView.setText(itemsSubtitle[k]);
+        arabic.setText(itemsArabic[k]);
+        urdu.setText(itemsMeaning[k]);
+        arabic.animate().alpha(1f).setDuration(450).start();
+        urdu.animate().alpha(1f).setDuration(450).setStartDelay(120).start();
+        count.setText((k + 1) + " / " + itemsArabic.length);
     }
 
     private TextView line(LinearLayout parent, String text, int sp, int color, int font) {
@@ -180,12 +238,25 @@ public class DuaActivity extends Activity {
     protected void onStop() {
         super.onStop();
         if (!inFront) return;   // the screensaver still closing over the page as it opened, not a leave
-        arabic.removeCallbacks(follow);
+        releaseAudio();
+        finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseAudio();
+        super.onDestroy();
+    }
+
+    private void releaseAudio() {
+        if (arabic != null) arabic.removeCallbacks(follow);
         if (player != null) {
             player.release();
             player = null;
         }
-        audio.abandonAudioFocusRequest(focus);
-        finish();
+        if (audio != null && focus != null) {
+            audio.abandonAudioFocusRequest(focus);
+            focus = null;
+        }
     }
 }

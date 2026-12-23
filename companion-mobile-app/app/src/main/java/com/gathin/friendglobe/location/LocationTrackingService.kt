@@ -28,6 +28,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.gathin.friendglobe.MainActivity
@@ -82,16 +83,18 @@ class LocationTrackingService : Service() {
         override fun run() {
             val profile = sessionStore.loadProfile()
             if (profile == null || !profile.isSharingLocation) return
-            val elapsed = System.currentTimeMillis() - lastPushMs
-            if (elapsed >= IDLE_HEARTBEAT_MS) {
+            val delay = nextHeartbeatDelayMs(lastPushMs, System.currentTimeMillis(), IDLE_HEARTBEAT_MS)
+            if (delay <= 0L) {
                 val prev = lastPushedLocation
                 if (prev != null) {
                     handleLocation(prev, force = true)
                 } else {
                     triggerImmediateSync()
                 }
+                mainHandler.postDelayed(this, IDLE_HEARTBEAT_MS)
+            } else {
+                mainHandler.postDelayed(this, delay)
             }
-            mainHandler.postDelayed(this, IDLE_HEARTBEAT_MS)
         }
     }
 
@@ -329,8 +332,15 @@ class LocationTrackingService : Service() {
         val now = System.currentTimeMillis()
         val prev = lastPushedLocation
         val movedMeters = if (prev != null) prev.distanceTo(location) else Float.MAX_VALUE
-        val speedKmh = if (location.hasSpeed() && location.speed >= 0f) location.speed * 3.6 else 0.0
-        val movingNow = speedKmh >= MOVING_SPEED_KMH || (prev != null && movedMeters >= MOVING_DISTANCE_METERS)
+        val accuracyM = if (location.hasAccuracy() && location.accuracy > 0f) location.accuracy else 15f
+        val reliableFix = accuracyM <= 35f
+        val driftThresholdM = (accuracyM * 0.85f).coerceIn(14f, 40f)
+        val rawSpeedKmh = if (location.hasSpeed() && location.speed >= 0f) location.speed * 3.6 else 0.0
+        val realDisplacement = prev != null && movedMeters >= driftThresholdM
+        val movingNow = (reliableFix && rawSpeedKmh >= MOVING_SPEED_KMH && realDisplacement) ||
+            rawSpeedKmh >= 12.0 ||
+            realDisplacement
+        val speedKmh = if (!movingNow && !realDisplacement && rawSpeedKmh < 10.0) 0.0 else rawSpeedKmh
         if (movingNow) {
             lastMoveMs = now
         }
@@ -338,7 +348,7 @@ class LocationTrackingService : Service() {
         applyLocationMode(moving = stayInMovingMode, forceRestart = false)
 
         val minPushGap = if (stayInMovingMode) MOVING_INTERVAL_MS else IDLE_HEARTBEAT_MS
-        val movedEnough = prev == null || movedMeters >= MIN_DISTANCE_METERS
+        val movedEnough = prev == null || (stayInMovingMode && movedMeters >= MIN_DISTANCE_METERS)
         val fastInterval = movedEnough && (now - lastPushMs >= MOVING_INTERVAL_MS)
         val heartbeatDue = now - lastPushMs >= minPushGap
         if (!force && !fastInterval && !heartbeatDue) return
@@ -357,22 +367,13 @@ class LocationTrackingService : Service() {
         val dev = DeviceStatusHelper.readState(this)
         if (dev.gpsEnabled) dismissGpsOffReminder()
 
-        sessionStore.updateTelemetry(
-            location.latitude, location.longitude, speedKmh, batt, btInt, btName, now,
-            charging = if (charging) 1 else 0,
-            ringerMode = ringer,
-            wifiOn = if (dev.wifiConnected) 1 else 0,
-            cellOn = if (dev.cellConnected) 1 else 0,
-            gpsOn = if (dev.gpsEnabled) 1 else 0
-        )
-
         val pm = getSystemService(PowerManager::class.java)
         val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FriendGlobe:Push")?.apply {
             acquire(8_000L)
         }
         scope.launch {
             try {
-                repository.pushLocationPing(
+                val push = repository.pushLocationPing(
                     profile = profile,
                     lat = location.latitude,
                     lng = location.longitude,
@@ -388,6 +389,18 @@ class LocationTrackingService : Service() {
                     cellConnected = dev.cellConnected,
                     gpsEnabled = dev.gpsEnabled
                 )
+                if (push.isSuccess) {
+                    sessionStore.updateTelemetry(
+                        location.latitude, location.longitude, speedKmh, batt, btInt, btName, now,
+                        charging = if (charging) 1 else 0,
+                        ringerMode = ringer,
+                        wifiOn = if (dev.wifiConnected) 1 else 0,
+                        cellOn = if (dev.cellConnected) 1 else 0,
+                        gpsOn = if (dev.gpsEnabled) 1 else 0
+                    )
+                } else {
+                    Log.w(TAG, "Location push failed", push.exceptionOrNull())
+                }
             } finally {
                 if (wakeLock?.isHeld == true) runCatching { wakeLock.release() }
             }
@@ -422,7 +435,7 @@ class LocationTrackingService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("$emoji $displayName · Live on TV")
-            .setContentText("Adaptive live GPS (2s moving · 30s idle)")
+            .setContentText("Adaptive live GPS (1s moving · 30s idle)")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .setSilent(true)
@@ -452,18 +465,25 @@ class LocationTrackingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val TAG = "LocationTrackingService"
         private const val CHANNEL_ID = "friend_globe_live_location"
         private const val NOTIFICATION_ID = 4021
         private const val GPS_REMINDER_ID = 4022
         private const val PING_NOTICE_ID = 4023
-        private const val MOVING_INTERVAL_MS = 2_000L
+        private const val MOVING_INTERVAL_MS = 1_000L
         private const val IDLE_INTERVAL_MS = 30_000L
         private const val IDLE_HEARTBEAT_MS = 30_000L
         private const val MOVING_SPEED_KMH = 3.0
         private const val MOVING_DISTANCE_METERS = 8f
         private const val MOVING_COOLDOWN_MS = 90_000L
-        private const val MIN_DISTANCE_METERS = 5f
+        private const val MIN_DISTANCE_METERS = 2.5f
         const val ACTION_STOP = "com.gathin.friendglobe.STOP_LOCATION"
+
+        internal fun nextHeartbeatDelayMs(lastPushMs: Long, nowMs: Long, intervalMs: Long): Long {
+            if (lastPushMs <= 0L) return 0L
+            val elapsed = (nowMs - lastPushMs).coerceAtLeast(0L)
+            return if (elapsed >= intervalMs) 0L else (intervalMs - elapsed).coerceAtLeast(1_000L)
+        }
 
         fun readBatteryPercent(context: Context): Int {
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

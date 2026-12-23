@@ -27,8 +27,8 @@ final class Dashboard {
     /** The satellite picture the screensaver keeps (SatelliteScene), and when it was taken. */
     static final String THUMB = "satellite_thumb.jpg";
     private static final String THUMB_PREFS = "satellite_view", THUMB_AT = "thumb_at";
-    /** Shown only when at least this tall; on a short screen the dock's title needs the room. */
-    private static final int MIN_HEIGHT_DP = 110, MAX_HEIGHT_DP = 160;
+    /** Shown only when at least this tall; compact so the middle wallpaper stays open. */
+    private static final int MIN_HEIGHT_DP = 88, MAX_HEIGHT_DP = 108;
     private static final String[] PRAYERS = {"Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"};
     /** Where each of PRAYERS is in PrayerTimes.compute's answer, which has sunrise second. */
     private static final int[] PRAYER_INDEX = {0, 2, 3, 4, 5};
@@ -40,7 +40,6 @@ final class Dashboard {
     private final float density;
     private final TextView verse, verseRef, hijri, next;
     private final LinearLayout prayerRow;
-    private final int hijriOffset;
     /** The verse and prayer cards belong to islamic_theme (config.xml); without it Home shows neither. */
     private final boolean enabled;
     private boolean fits, shown;
@@ -56,8 +55,8 @@ final class Dashboard {
         next = root.findViewById(R.id.dashNext);
         prayerRow = root.findViewById(R.id.dashPrayerRow);
         for (int id : new int[]{R.id.dashVerse, R.id.dashPrayer}) LiquidGlass.register(root.findViewById(id));
-        hijriOffset = ctx.getResources().getInteger(R.integer.hijri_offset_days);
-        enabled = ctx.getResources().getBoolean(R.bool.islamic_theme);
+        enabled = ctx.getResources().getBoolean(R.bool.islamic_theme)
+                && ctx.getResources().getBoolean(R.bool.apps_dashboard);
         if (!enabled) root.setVisibility(View.GONE);
     }
 
@@ -70,7 +69,7 @@ final class Dashboard {
         String[] v = IslamicArt.verseOn(localDay);
         verse.setText("“" + v[0] + "”");
         verseRef.setText(v[1]);
-        hijri.setText(hijriDate(now.getTimeInMillis(), hijriOffset).toUpperCase(Locale.US));
+        hijri.setText(hijriDate(now.getTimeInMillis(), Salah.hijriOffset(ctx)).toUpperCase(Locale.US));
 
         double[] t = Salah.day(ctx, now);
         double hour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60.0;
@@ -94,8 +93,8 @@ final class Dashboard {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setGravity(Gravity.CENTER_HORIZONTAL);
             prayerRow.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            col.addView(label(PRAYERS[i], 13, gold ? IslamicArt.GOLD : 0xCCFFFFFF, R.string.font_regular));
-            TextView time = label(clock(t[PRAYER_INDEX[i]]), 18, gold ? IslamicArt.GOLD : 0xFFFFFFFF,
+            col.addView(label(PRAYERS[i], 11, gold ? IslamicArt.GOLD : 0xCCFFFFFF, R.string.font_regular));
+            TextView time = label(clock(t[PRAYER_INDEX[i]]), 15, gold ? IslamicArt.GOLD : 0xFFFFFFFF,
                     gold ? R.string.font_medium : R.string.font_regular);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -135,7 +134,7 @@ final class Dashboard {
      * where the room is too small it stays hidden.
      */
     void place(float top, float bottom) {
-        float gap = 14 * density;
+        float gap = 10 * density;
         int h = Math.round(Math.min(MAX_HEIGHT_DP * density, bottom - top - 2 * gap));
         fits = h >= MIN_HEIGHT_DP * density;
         if (!fits) {
@@ -147,8 +146,8 @@ final class Dashboard {
             lp.height = h;
             root.setLayoutParams(lp);
         }
-        // Centred in the room, a little nearer the header.
-        root.setY(top + Math.max(gap, (bottom - top - h) * 0.4f));
+        // Anchored right under the top header so the middle wallpaper stays open above the dock.
+        root.setY(top + gap);
     }
 
     void show(boolean on) {
