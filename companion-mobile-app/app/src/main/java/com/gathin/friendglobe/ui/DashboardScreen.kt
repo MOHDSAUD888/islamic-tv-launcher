@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import com.gathin.friendglobe.BuildConfig
 import com.gathin.friendglobe.R
 import com.gathin.friendglobe.data.UserProfile
+import com.gathin.friendglobe.update.AppUpdater
 import com.gathin.friendglobe.update.UpdateInfo
 import com.gathin.friendglobe.util.AvatarPhotoEncoder
 import com.gathin.friendglobe.ui.theme.CardStroke
@@ -127,6 +129,10 @@ fun DashboardScreen(
     onConsumeIconSnackbar: (Long) -> Unit = {}
 ) {
     val isLive = profile.isSharingLocation
+    val context = LocalContext.current
+    val versionLabel = remember(context) {
+        "v${AppUpdater.installedVersionName(context)} (${AppUpdater.installedVersionCode(context)})"
+    }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val snackbarHostState = remember { SnackbarHostState() }
     var displayedSnackbarIsError by remember { mutableStateOf(false) }
@@ -308,7 +314,7 @@ fun DashboardScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (isLive) {
-                                "Adaptive background GPS (2s moving · 30s idle) + 5m watchdog."
+                                "Adaptive background GPS (1s moving · 30s idle) + 5m watchdog."
                             } else {
                                 "Ghost Mode ON. Your pin is hidden from TV."
                             },
@@ -520,7 +526,7 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    text = versionLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

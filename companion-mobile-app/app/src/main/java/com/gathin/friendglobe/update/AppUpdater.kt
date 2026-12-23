@@ -61,8 +61,25 @@ object AppUpdater {
     fun isUpdateAvailable(localVersionCode: Int, remote: UpdateInfo): Boolean =
         remote.versionCode > localVersionCode
 
-    suspend fun fetchLatest(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+    /** Reads the live installed versionCode from PackageManager to avoid stale BuildConfig inlining. */
+    fun installedVersionCode(context: Context): Int {
+        return runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode.toInt()
+            else @Suppress("DEPRECATION") info.versionCode
+        }.getOrDefault(BuildConfig.VERSION_CODE)
+    }
+
+    /** Reads the live installed versionName from PackageManager to avoid stale BuildConfig inlining. */
+    fun installedVersionName(context: Context): String {
+        return runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+    }
+
+    suspend fun fetchLatest(context: Context? = null): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
+            val localCode = if (context != null) installedVersionCode(context) else BuildConfig.VERSION_CODE
             val conn = (URL("$VERSION_URL?t=${System.currentTimeMillis()}").openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
@@ -75,7 +92,7 @@ object AppUpdater {
                 }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val remote = parseVersionJson(body) ?: return@runCatching null
-                if (isUpdateAvailable(BuildConfig.VERSION_CODE, remote)) remote else null
+                if (isUpdateAvailable(localCode, remote)) remote else null
             } finally {
                 conn.disconnect()
             }

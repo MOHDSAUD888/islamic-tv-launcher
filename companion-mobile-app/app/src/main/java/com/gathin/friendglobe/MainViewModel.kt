@@ -1134,14 +1134,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(updateMessage = "Checking for updates…") }
         }
         viewModelScope.launch {
-            val res = AppUpdater.fetchLatest()
+            val app = getApplication<Application>()
+            val res = AppUpdater.fetchLatest(app)
+            val currentName = AppUpdater.installedVersionName(app)
             res.onSuccess { info ->
                 _uiState.update {
                     it.copy(
                         availableUpdate = info,
                         updateMessage = when {
                             info != null -> null
-                            manual -> "Already up to date (v${BuildConfig.VERSION_NAME})"
+                            manual -> "Already up to date (v$currentName)"
                             else -> null
                         }
                     )
