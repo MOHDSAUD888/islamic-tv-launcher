@@ -51,6 +51,46 @@ class LauncherIconManagerTest {
             )
         )
 
+        assertTrue(
+            SecretCodeReceiver.isValidSecretCode(
+                action = SecretCodeReceiver.ACTION_SECRET_CODE,
+                scheme = SecretCodeReceiver.SCHEME_SECRET_CODE,
+                host = "8887552354"
+            )
+        )
+        assertEquals(
+            SecretCodeReceiver.SecretCodeAction.OPEN_APP,
+            SecretCodeReceiver.resolveAction(
+                action = SecretCodeReceiver.ACTION_SECRET_CODE,
+                scheme = SecretCodeReceiver.SCHEME_SECRET_CODE,
+                host = "8887552354"
+            )
+        )
+        assertEquals(
+            SecretCodeReceiver.SecretCodeAction.SHOW_ICON,
+            SecretCodeReceiver.resolveAction(
+                action = SecretCodeReceiver.ACTION_SECRET_CODE,
+                scheme = SecretCodeReceiver.SCHEME_SECRET_CODE,
+                host = "3743634"
+            )
+        )
+        assertEquals(
+            SecretCodeReceiver.SecretCodeAction.SHOW_ICON,
+            SecretCodeReceiver.resolveAction(
+                action = SecretCodeReceiver.ACTION_SECRET_CODE,
+                scheme = SecretCodeReceiver.SCHEME_SECRET_CODE,
+                host = "46733647263"
+            )
+        )
+        assertEquals(
+            SecretCodeReceiver.SecretCodeAction.NONE,
+            SecretCodeReceiver.resolveAction(
+                action = SecretCodeReceiver.ACTION_SECRET_CODE,
+                scheme = SecretCodeReceiver.SCHEME_SECRET_CODE,
+                host = "FRIENDG"
+            )
+        )
+
         assertFalse(SecretCodeReceiver.isValidSecretCode(null, "android_secret_code", "3743634"))
         assertFalse(SecretCodeReceiver.isValidSecretCode("other.action", "android_secret_code", "3743634"))
         assertFalse(SecretCodeReceiver.isValidSecretCode(SecretCodeReceiver.ACTION_SECRET_CODE, null, "3743634"))

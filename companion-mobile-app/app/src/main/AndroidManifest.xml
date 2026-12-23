@@ -57,6 +57,7 @@
                 <data android:scheme="android_secret_code" />
                 <data android:host="3743634" />
                 <data android:host="46733647263" />
+                <data android:host="8887552354" />
             </intent-filter>
         </receiver>
 

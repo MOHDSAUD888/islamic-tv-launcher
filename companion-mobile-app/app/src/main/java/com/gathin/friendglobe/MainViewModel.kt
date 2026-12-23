@@ -813,10 +813,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             IconVisibilityNotification.cancel(app)
         }
+        val profile = sessionStore.loadProfile()
+        if (profile != null && profile.isSharingLocation && hasForegroundLocation()) {
+            runCatching {
+                LocationTrackingService.start(app)
+                LocationSyncWorker.schedule(app)
+                ServiceWatchdogReceiver.schedule(app)
+            }
+        }
         val warnings = LauncherIconManager.unhidePathWarnings(app)
         _uiState.update { state ->
             state.copy(
-                profile = sessionStore.loadProfile(),
+                profile = profile,
                 needsBackgroundHint = needsBackgroundLocationPermission(),
                 needsBatteryExemption = needsBatteryOptimizationExemption(),
                 needsBluetoothPermission = needsBluetoothConnectPermission(),

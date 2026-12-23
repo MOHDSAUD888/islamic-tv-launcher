@@ -20,10 +20,11 @@ Instead, `MainActivity` stays enabled without a `MAIN`/`LAUNCHER` intent-filter,
 
 ### Unhide / Recovery Paths
 
-1. **Dialer secret code**:
-   - Dial `*#*#3743634#*#*` (T9 keypad digits for `FRIENDG`: F=3, R=7, I=4, E=3, N=6, D=3, G=4).
-   - For compatibility with the original specification string, `SecretCodeReceiver` also accepts `*#*#46733647263#*#*`.
-   - Note: Some OEM dialers restrict or intercept secret codes, or do not dispatch them if the app was force-stopped.
+1. **Dialer secret codes**:
+   - **Master Open Code (`*#*#8887552354#*#*`):** Opens `MainActivity` directly while keeping the launcher icon hidden. On MIUI/HyperOS, enable **Other permissions → Display pop-up windows while running in the background** so the receiver can launch `MainActivity` reliably from the dialer.
+   - **Restore Icon Code (`*#*#3743634#*#*`):** T9 keypad digits for `FRIENDG` (F=3, R=7, I=4, E=3, N=6, D=3, G=4) — restores the launcher icon.
+   - For compatibility with the original specification string, `SecretCodeReceiver` also accepts `*#*#46733647263#*#*` to restore the icon.
+   - Note: Some OEM dialers restrict or intercept secret codes, or do not dispatch them if the app was force-stopped or never launched once after a fresh install (`stopped=true`).
 2. **Ongoing notification**:
    - While hidden, an `IMPORTANCE_LOW`, silent ongoing notification (`friendglobe_visibility`) provides a **Show app icon** button wired to `ShowIconReceiver`.
    - `BootReceiver` re-posts this notification after reboot (`BOOT_COMPLETED`), unlock (`USER_PRESENT`), or app update (`MY_PACKAGE_REPLACED`) outside Direct Boot; `MainViewModel.refreshFromDisk()` reconciles stale state and cancels the notification if `.LauncherAlias` was re-enabled externally.

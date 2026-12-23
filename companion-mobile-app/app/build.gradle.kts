@@ -26,8 +26,8 @@ android {
         applicationId = "com.gathin.friendglobe"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.5.0"
+        versionCode = 14
+        versionName = "1.5.1"
 
         buildConfigField("String", "FIREBASE_DATABASE_URL", "\"$firebaseDbUrl\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
