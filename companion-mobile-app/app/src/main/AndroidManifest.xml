@@ -95,6 +95,19 @@
             android:stopWithTask="false"
             android:foregroundServiceType="location" />
 
+        <service
+            android:name=".location.resilient.LocationForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <receiver
+            android:name=".location.resilient.BootCompletedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".location.BootReceiver"
             android:exported="true">

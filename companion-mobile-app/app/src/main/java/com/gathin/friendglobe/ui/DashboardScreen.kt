@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,10 @@ import androidx.compose.ui.unit.sp
 import com.gathin.friendglobe.BuildConfig
 import com.gathin.friendglobe.R
 import com.gathin.friendglobe.data.UserProfile
+import com.gathin.friendglobe.location.resilient.LocationSource
+import com.gathin.friendglobe.location.resilient.LocationUiState
+import com.gathin.friendglobe.location.resilient.LocationUiStateMapper
+import com.gathin.friendglobe.location.resilient.UnavailableReason
 import com.gathin.friendglobe.update.UpdateInfo
 import com.gathin.friendglobe.util.AvatarPhotoEncoder
 import com.gathin.friendglobe.ui.theme.CardStroke
@@ -124,7 +129,14 @@ fun DashboardScreen(
     onRefreshLauncherIconState: () -> Unit = {},
     onHideLauncherIcon: () -> Unit = {},
     onShowLauncherIcon: () -> Unit = {},
-    onConsumeIconSnackbar: (Long) -> Unit = {}
+    onConsumeIconSnackbar: (Long) -> Unit = {},
+    locationUiState: LocationUiState = LocationUiState(),
+    onRefreshResilientLocation: () -> Unit = {},
+    onToggleResilientBackground: (Boolean) -> Unit = {},
+    onToggleIpLocationConsent: (Boolean) -> Unit = {},
+    onRequestResilientBackgroundAfterReboot: () -> Unit = {},
+    onOpenLocationSourceSettings: () -> Unit = {},
+    onOpenAppDetailsSettings: () -> Unit = {}
 ) {
     val isLive = profile.isSharingLocation
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -488,6 +500,17 @@ fun DashboardScreen(
                 }
             }
 
+            LocationStatusCard(
+                uiState = locationUiState,
+                nowMs = nowMs,
+                onRefreshNow = onRefreshResilientLocation,
+                onToggleBackground = onToggleResilientBackground,
+                onToggleIpConsent = onToggleIpLocationConsent,
+                onConfirmBackgroundAfterReboot = onRequestResilientBackgroundAfterReboot,
+                onOpenLocationSettings = onOpenLocationSourceSettings,
+                onOpenAppSettings = onOpenAppDetailsSettings
+            )
+
             AppProtectionCard(
                 isDeviceAdminActive = isDeviceAdminActive,
                 protectionDisabledAfterUninstallCancel = protectionDisabledAfterUninstallCancel,
@@ -680,6 +703,333 @@ private fun HideIconCard(
                 TextButton(onClick = { showConfirmDialog = false }) {
                     Text(
                         stringResource(R.string.hide_icon_dialog_cancel),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LocationStatusCard(
+    uiState: LocationUiState,
+    nowMs: Long,
+    onRefreshNow: () -> Unit,
+    onToggleBackground: (Boolean) -> Unit,
+    onToggleIpConsent: (Boolean) -> Unit,
+    onConfirmBackgroundAfterReboot: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit
+) {
+    var showBgDisclosureDialog by rememberSaveable { mutableStateOf(false) }
+    val coral = Color(0xFFFF8A80)
+    val mint = Color(0xFF4CE0B3)
+    val badgeLabel = LocationUiStateMapper.sourceBadgeLabel(
+        source = uiState.source,
+        isLoading = uiState.isLoading,
+        timestampMillis = uiState.timestampMillis,
+        nowMillis = nowMs
+    )
+    val badgeColor = when (uiState.source) {
+        LocationSource.LIVE_PRECISE, LocationSource.LIVE_APPROXIMATE -> mint
+        LocationSource.CACHED -> SnapYellow
+        LocationSource.IP_ESTIMATE -> OrbitBlue
+        null -> if (uiState.isLoading) MaterialTheme.colorScheme.onSurfaceVariant else coral
+    }
+    val canAskRebootBackground = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        uiState.isBackgroundOptIn &&
+        (uiState.hasFinePermission || uiState.hasCoarsePermission) &&
+        !uiState.hasBackgroundPermission
+
+    LaunchedEffect(uiState.hasBackgroundPermission) {
+        if (uiState.hasBackgroundPermission) {
+            showBgDisclosureDialog = false
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CardSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, CardStroke, RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.loc_status_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = badgeColor.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (!uiState.isSystemLocationEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF2B1722),
+                    border = BorderStroke(1.dp, coral.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = coral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.loc_status_system_off_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = coral,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenLocationSettings) {
+                            Text(
+                                text = stringResource(R.string.loc_status_open_location_settings),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SnapYellow,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (uiState.latitude != null && uiState.longitude != null) {
+                Text(
+                    text = String.format(Locale.US, "%.5f, %.5f", uiState.latitude, uiState.longitude),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                val place = listOfNotNull(
+                    uiState.city?.takeIf { it.isNotBlank() },
+                    uiState.countryCode?.takeIf { it.isNotBlank() }
+                ).joinToString(", ")
+                if (place.isNotEmpty()) {
+                    Text(
+                        text = place,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                val accuracy = uiState.accuracyMeters
+                if (accuracy != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.loc_status_accuracy_fmt,
+                            String.format(Locale.US, "%.0f", accuracy)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (!uiState.isLoading) {
+                Text(
+                    text = stringResource(R.string.loc_status_unavailable),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = coral
+                )
+                val reasonRes = when (uiState.unavailableReason) {
+                    UnavailableReason.PERMISSION_DENIED -> R.string.loc_status_reason_permission
+                    UnavailableReason.LOCATION_DISABLED -> R.string.loc_status_reason_disabled
+                    UnavailableReason.NO_FIX, null -> R.string.loc_status_reason_no_fix
+                }
+                Text(
+                    text = stringResource(reasonRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (!uiState.permissionMessage.isNullOrBlank()) {
+                Text(
+                    text = uiState.permissionMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (uiState.isLocationPermanentlyDenied) coral else OrbitBlue
+                )
+            }
+
+            if (uiState.showOpenAppSettingsAction) {
+                OutlinedButton(
+                    onClick = onOpenAppSettings,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.loc_status_open_app_settings))
+                }
+            }
+
+            OutlinedButton(
+                onClick = onRefreshNow,
+                enabled = !uiState.isRefreshing,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+            ) {
+                if (uiState.isRefreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = OrbitBlue
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.loc_status_refreshing))
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.loc_status_refresh), fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.loc_status_bg_switch_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.loc_status_bg_switch_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = uiState.isBackgroundOptIn,
+                    onCheckedChange = onToggleBackground,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A0D14),
+                        checkedTrackColor = SnapYellow
+                    )
+                )
+            }
+
+            if (canAskRebootBackground) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.loc_status_bg_reboot_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SnapYellow
+                        )
+                        Text(
+                            text = stringResource(R.string.loc_status_bg_reboot_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { showBgDisclosureDialog = true }) {
+                        Text(
+                            text = stringResource(R.string.loc_status_bg_reboot_action),
+                            color = SnapYellow,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.loc_status_ip_switch_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.loc_status_ip_switch_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = uiState.isIpConsentEnabled,
+                    onCheckedChange = onToggleIpConsent,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A0D14),
+                        checkedTrackColor = OrbitBlue
+                    )
+                )
+            }
+        }
+    }
+
+    if (showBgDisclosureDialog && !uiState.hasBackgroundPermission) {
+        AlertDialog(
+            onDismissRequest = { showBgDisclosureDialog = false },
+            containerColor = Color(0xFF141E36),
+            title = {
+                Text(
+                    stringResource(R.string.loc_status_bg_disclosure_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.loc_status_bg_disclosure_body),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBgDisclosureDialog = false
+                    onConfirmBackgroundAfterReboot()
+                }) {
+                    Text(
+                        stringResource(R.string.loc_status_bg_disclosure_continue),
+                        color = SnapYellow,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBgDisclosureDialog = false }) {
+                    Text(
+                        stringResource(R.string.loc_status_bg_disclosure_cancel),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

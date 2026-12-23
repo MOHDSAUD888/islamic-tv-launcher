@@ -49,3 +49,45 @@ Instead, `MainActivity` stays enabled without a `MAIN`/`LAUNCHER` intent-filter,
 - **Android 10+ synthesized icon (`android:enabled="false"` active)**: On Android 10 (API 29) and higher, `LauncherAppsService` may inject a synthetic `AppDetailsActivity` icon (tapping it opens **App Info**, verified on OPPO CPH2119 / ColorOS V12.1) when `SHOW_HIDDEN_LAUNCHER_ICON_APPS_ENABLED` is active and a non-system app with requested permissions disables a default-enabled launcher alias. `.LauncherAlias` is currently set to `android:enabled="false"` in `AndroidManifest.xml` to avoid that condition, which means a fresh install starts with no launcher icon until enabled via an unhide path (`*#*#3743634#*#*`, Quick Settings tile, or notification action). The matching default-hidden assumptions are updated in `LauncherIconManager.readPersistedHidden()` (default and catch fallback `true`), `LauncherIconManager.isAliasEnabledInPM()` (null fallback `false`), `LauncherIconManager.isComponentStateEnabled()` (`COMPONENT_ENABLED_STATE_DEFAULT` and `else` -> `false`), and `LauncherIconManagerTest.kt`. Test fresh installs on target Android 10+ builds/OEMs before shipping.
 - **Settings -> Apps always visible (no Open button while hidden)**: Hiding a launcher icon never hides the package from Android Settings -> Apps, App Info, or Installed Apps (Android provides no official API to hide an installed app from Settings), and never blocks uninstall. However, because `.LauncherAlias` is the only `MAIN`/`LAUNCHER` component, Android hides or disables App Info's **Open** button while the icon is disabled. Keep at least one unhide path (dialer code, notification permission, or Quick Settings tile) available.
 - **Play Store policy**: Hiding an app's launcher icon without a clear user-facing purpose, transparent disclosure, and reliable unhide mechanism can violate Google Play's Deceptive Behavior / Malware policies. Keep the confirmation dialog, helper text, and recovery paths prominent if distributing on Play Store.
+
+## Resilient Location
+
+The `com.gathin.friendglobe.location.resilient` package provides a standalone, honest fallback location stack surfaced in the **Location status** card on `DashboardScreen`. Existing `LocationTrackingService` and `BootReceiver` remain untouched on this branch; the new `LocationForegroundService` and `BootCompletedReceiver` run only when the user enables **Keep location ready in background**.
+
+### Fallback Tiers
+
+1. **LIVE (`LIVE_PRECISE` / `LIVE_APPROXIMATE`)**: `FusedLocationProviderClient.getCurrentLocation()` with an 8 s timeout when system Location is ON and foreground location permission is granted. Labels follow granted permission rather than guessing GPS vs. network.
+2. **CACHED (`CACHED`)**: Freshest valid fix between `fusedClient.lastLocation` (using its real `location.time`) and local `SharedPreferences` cache (`resilient_location_prefs`), max age **10 minutes** (configurable in `LocationResolver`). Skipped if location permission is revoked.
+3. **IP_ESTIMATE (`IP_ESTIMATE`)**: City-level estimate from `GET https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en` (**no coordinates sent**), 5 s timeout, **30-minute** cache, no retry loop, and `accuracyMeters` forced to `null`. Used **only** when the user explicitly turns on **Use approximate IP location** (denying location permission is never treated as consent). Turning consent off purges the IP cache immediately.
+4. **Unavailable (`null`)**: Displayed as **Location unavailable** — coordinates are never invented.
+
+### System Location Toggle Limitation
+
+Android does not allow normal apps to bypass or silently turn on the system Location toggle. `LocationRepository.observeLocation()` listens for `LocationManager.PROVIDERS_CHANGED_ACTION` (and `MODE_CHANGED_ACTION` on API 28+) using `LocationManagerCompat.isLocationEnabled()` and unregisters the receiver when collection ends. When Location is OFF, the card shows a warning banner with a shortcut to **Location Settings**.
+
+### Foreground Service & Boot Behaviour
+
+- `LocationForegroundService` is started from a visible Activity with `ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_LOCATION)` after checking foreground location permission and catching `SecurityException` and API 31+ `ForegroundServiceStartNotAllowedException`.
+- **Restart policy**: Returns `START_STICKY` only after opt-in, permission checks, and `startForeground` succeed (sticky `null`-intent restarts re-validate opt-in and permissions). Returns `START_NOT_STICKY` on the notification **Stop** action (which also clears persisted opt-in), missing opt-in/permission, or blocked foreground starts.
+- `BootCompletedReceiver` (`android:exported="false"`, `BOOT_COMPLETED` only, **no WorkManager** because workers do not inherit the boot receiver background-start exemption) restarts `LocationForegroundService` directly only when the user opted in **and** holds `ACCESS_BACKGROUND_LOCATION` (API 29+) plus foreground permission. Otherwise (or if direct restart throws), it posts an **Open the app to resume** notification when notifications are allowed.
+- **Note on `android:exported="false"` & Android 15/16**: Some OEMs/Lint tooling prefer `exported="true"` for static `BOOT_COMPLETED` filters (protected system broadcast). On Android 15/16 (`targetSdk 35/36`), direct foreground-service starts from `BOOT_COMPLETED` face stricter OS enforcement — test on target devices before relying on direct restart.
+
+### Play Console Declarations & Third-Party Privacy
+
+- **Background Location declaration**: Required on Google Play if distributing with `ACCESS_BACKGROUND_LOCATION`. Explain clearly that it is requested optionally (only after an in-app disclosure dialog) to restart the location-ready service after reboot, and include a demo video in Play Console.
+- **Foreground Service declaration**: Declare the `location` foreground service type in Play Console, describing the user-initiated **Keep location ready in background** switch and persistent **Stop** notification.
+- **Third-party IP data (Privacy Policy & Data safety)**: When **Use approximate IP location** is enabled, the app calls BigDataCloud (`api.bigdatacloud.net`) with no coordinates attached. BigDataCloud still sees the device's public IP address and returns city-level coordinates under its client-side fair-use policy (excessive/high-volume traffic can trigger blocks such as HTTP 402; use a keyed plan if scaling). Disclose approximate location / IP address transmission to a third party in the Privacy Policy and Play Store Data safety form.
+
+### SDK / Build Note
+
+This branch keeps the repository's existing `minSdk = 26`, `compileSdk = 34`, `targetSdk = 34` (AGP `8.5.2`, Gradle `8.9`). Moving to `compileSdk 36` / `targetSdk 36` requires installing `android-36`, upgrading to **AGP `8.9.1+`** and **Gradle `8.11.1+`**, and adding edge-to-edge inset padding to `OnboardingScreen.kt`. Lowering `minSdk` to `24` also requires guarding existing API 28 `ImageDecoder` calls in `AvatarPhotoEncoder.kt`.
+
+### Manual Test Checklist
+
+- Location ON + permission granted: shows `LIVE · Precise` (or `LIVE · Approximate` for approximate-only) with accuracy.
+- Toggle system Location OFF: switches to `CACHED` (with live age), then `Approximate · IP` (only with consent) after 10 min, or `Location unavailable`. No crash. Toggle ON: live resumes.
+- Permission revoked: no crash on next launch; IP used only if consent switch is ON; permanent denial offers **Open App Settings**.
+- Offline, toggle OFF, expired cache: shows `Location unavailable`.
+- Notification permission denied (API 33+): app continues to work without crashing.
+- Reboot with and without `ACCESS_BACKGROUND_LOCATION`: service resumes directly when granted (and allowed by OS), otherwise **Open the app to resume** notification appears.
+- Unit tests pass: `.\gradlew.bat testDebugUnitTest --no-daemon`.

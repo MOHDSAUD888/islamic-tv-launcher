@@ -22,6 +22,12 @@ import com.gathin.friendglobe.location.DeviceStatusHelper
 import com.gathin.friendglobe.location.LocationSyncWorker
 import com.gathin.friendglobe.location.LocationTrackingService
 import com.gathin.friendglobe.location.ServiceWatchdogReceiver
+import com.gathin.friendglobe.location.resilient.LocationForegroundService
+import com.gathin.friendglobe.location.resilient.LocationState
+import com.gathin.friendglobe.location.resilient.LocationUiState
+import com.gathin.friendglobe.location.resilient.LocationUiStateMapper
+import com.gathin.friendglobe.location.resilient.PermissionFeedback
+import com.gathin.friendglobe.location.resilient.ResilientLocationContainer
 import com.gathin.friendglobe.security.AppDeviceAdminReceiver
 import com.gathin.friendglobe.security.HashedSecret
 import com.gathin.friendglobe.security.PinCrypto
@@ -98,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionStore = SessionStore(application)
     private val firebaseRepo = FirebaseUserRepository(application)
     private val pinStore = PinStore(application)
+    private val resilientLocationRepo = ResilientLocationContainer.getRepository(application)
     private val iconPrefs = application.getSharedPreferences(LauncherIconManager.PREFS, Context.MODE_PRIVATE)
     private val iconPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == LauncherIconManager.KEY_HIDDEN) {
@@ -109,9 +116,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var recoveryAuthorized: Boolean = false
     private var pinSessionEpoch: Long = 0L
     private var nextIconSnackbarId: Long = 0L
+    private var activeResilientRefreshes: Int = 0
 
     private val _pinState = MutableStateFlow(buildInitialPinUiState())
     val pinState: StateFlow<PinUiState> = _pinState.asStateFlow()
+
+    private val _locationUiState = MutableStateFlow(
+        buildLocationUiState(
+            state = ResilientLocationContainer.locationState.value,
+            previous = LocationUiState()
+        )
+    )
+    val locationUiState: StateFlow<LocationUiState> = _locationUiState.asStateFlow()
 
     private val _uiState = MutableStateFlow(
         run {
@@ -136,6 +152,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         iconPrefs.registerOnSharedPreferenceChangeListener(iconPrefsListener)
+        viewModelScope.launch {
+            ResilientLocationContainer.observeSharedLocation(application).collect { state ->
+                _locationUiState.update { prev ->
+                    buildLocationUiState(state = state, previous = prev)
+                }
+            }
+        }
+        viewModelScope.launch {
+            ResilientLocationContainer.backgroundOptIn.collect {
+                _locationUiState.update { prev ->
+                    buildLocationUiState(
+                        state = ResilientLocationContainer.locationState.value,
+                        previous = prev
+                    )
+                }
+            }
+        }
     }
 
     override fun onCleared() {
@@ -822,6 +855,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val warnings = LauncherIconManager.unhidePathWarnings(app)
+        syncResilientLocationFlags(refreshIfChanged = true)
         _uiState.update { state ->
             state.copy(
                 profile = profile,
@@ -920,6 +954,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun hasResilientForegroundLocation(): Boolean =
+        resilientLocationRepo.hasAnyLocationPermission()
+
+    fun refreshResilientLocation() {
+        activeResilientRefreshes++
+        _locationUiState.update { it.copy(isRefreshing = true) }
+        viewModelScope.launch {
+            try {
+                val state = resilientLocationRepo.refresh()
+                _locationUiState.update { prev ->
+                    buildLocationUiState(state = state, previous = prev)
+                }
+            } finally {
+                activeResilientRefreshes = (activeResilientRefreshes - 1).coerceAtLeast(0)
+                val stillRefreshing = activeResilientRefreshes > 0
+                _locationUiState.update { it.copy(isRefreshing = stillRefreshing) }
+            }
+        }
+    }
+
+    fun setIpLocationConsent(enabled: Boolean) {
+        resilientLocationRepo.setIpConsent(enabled)
+        _locationUiState.update { prev ->
+            buildLocationUiState(
+                state = ResilientLocationContainer.locationState.value,
+                previous = prev
+            )
+        }
+        if (enabled) {
+            refreshResilientLocation()
+        }
+    }
+
+    fun stopResilientBackgroundService() {
+        LocationForegroundService.stop(getApplication())
+        _locationUiState.update { prev ->
+            buildLocationUiState(
+                state = ResilientLocationContainer.locationState.value,
+                previous = prev
+            )
+        }
+    }
+
+    fun onResilientBackgroundStartResult(started: Boolean) {
+        val app = getApplication<Application>()
+        _locationUiState.update { prev ->
+            val nextPrev = if (started) prev else prev.copy(
+                permissionFeedback = PermissionFeedback.BG_START_FAILED,
+                permissionMessage = app.getString(R.string.loc_status_bg_start_failed)
+            )
+            buildLocationUiState(
+                state = ResilientLocationContainer.locationState.value,
+                previous = nextPrev
+            )
+        }
+    }
+
+    fun updateResilientPermissionFeedback(
+        feedback: PermissionFeedback?,
+        message: String?
+    ) {
+        _locationUiState.update { prev ->
+            buildLocationUiState(
+                state = ResilientLocationContainer.locationState.value,
+                previous = prev.copy(
+                    permissionFeedback = feedback,
+                    permissionMessage = message
+                )
+            )
+        }
+    }
+
+    fun syncResilientLocationFlags(refreshIfChanged: Boolean = false) {
+        val before = _locationUiState.value
+        val after = buildLocationUiState(
+            state = ResilientLocationContainer.locationState.value,
+            previous = before
+        )
+        _locationUiState.value = after
+        val permissionOrToggleChanged =
+            before.hasFinePermission != after.hasFinePermission ||
+                before.hasCoarsePermission != after.hasCoarsePermission ||
+                before.isSystemLocationEnabled != after.isSystemLocationEnabled ||
+                before.isBackgroundOptIn != after.isBackgroundOptIn ||
+                before.isIpConsentEnabled != after.isIpConsentEnabled
+        if (refreshIfChanged && permissionOrToggleChanged) {
+            refreshResilientLocation()
+        }
+    }
+
+    private fun buildLocationUiState(
+        state: LocationState,
+        previous: LocationUiState
+    ): LocationUiState = LocationUiStateMapper.map(
+        state = state,
+        previous = previous,
+        hasFinePermission = resilientLocationRepo.hasFinePermission(),
+        hasCoarsePermission = resilientLocationRepo.hasCoarsePermission(),
+        hasBackgroundPermission = resilientLocationRepo.hasBackgroundLocationPermission(),
+        isSystemLocationEnabled = resilientLocationRepo.isSystemLocationEnabled(),
+        isBackgroundOptIn = resilientLocationRepo.isBackgroundOptIn(),
+        isIpConsentEnabled = resilientLocationRepo.hasIpConsent(),
+        isRefreshing = activeResilientRefreshes > 0
+    )
 
     fun markAutoStartDone() {
         sessionStore.setAutoStartDone(true)

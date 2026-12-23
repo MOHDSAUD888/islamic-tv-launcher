@@ -19,6 +19,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.gathin.friendglobe.launcher.IconVisibilityNotification
+import com.gathin.friendglobe.location.resilient.LocationForegroundService
+import com.gathin.friendglobe.location.resilient.PermissionFeedback
 import com.gathin.friendglobe.security.AppDeviceAdminReceiver
 import com.gathin.friendglobe.ui.DashboardScreen
 import com.gathin.friendglobe.ui.OnboardingScreen
@@ -61,6 +63,80 @@ class MainActivity : ComponentActivity() {
         if (granted) viewModel.syncNow()
     }
 
+    private var pendingResilientBgStart = false
+
+    private val resilientForegroundPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val fineGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseGranted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val grantedAny = fineGranted || coarseGranted
+        if (grantedAny) {
+            val feedback = if (!fineGranted) PermissionFeedback.APPROX_ONLY else null
+            val message = if (!fineGranted) getString(R.string.loc_status_perm_approx_only) else null
+            viewModel.updateResilientPermissionFeedback(
+                feedback = feedback,
+                message = message
+            )
+            if (pendingResilientBgStart) {
+                pendingResilientBgStart = false
+                maybeAskNotificationsThenStartResilientService()
+            } else {
+                viewModel.refreshResilientLocation()
+            }
+        } else {
+            pendingResilientBgStart = false
+            val permanentlyDenied =
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+            viewModel.updateResilientPermissionFeedback(
+                feedback = if (permanentlyDenied) {
+                    PermissionFeedback.FOREGROUND_PERMANENTLY_DENIED
+                } else {
+                    PermissionFeedback.FOREGROUND_DENIED
+                },
+                message = getString(
+                    if (permanentlyDenied) R.string.loc_status_perm_permanently_denied
+                    else R.string.loc_status_perm_denied
+                )
+            )
+            viewModel.refreshResilientLocation()
+        }
+    }
+
+    private val resilientNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            viewModel.updateResilientPermissionFeedback(
+                feedback = PermissionFeedback.NOTIF_DENIED,
+                message = getString(R.string.loc_status_notif_denied_note)
+            )
+        }
+        startResilientForegroundServiceFromUi()
+    }
+
+    private val resilientBackgroundPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.syncResilientLocationFlags(refreshIfChanged = true)
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val permanentlyDenied =
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            viewModel.updateResilientPermissionFeedback(
+                feedback = if (permanentlyDenied) {
+                    PermissionFeedback.BACKGROUND_PERMANENTLY_DENIED
+                } else {
+                    PermissionFeedback.BACKGROUND_DENIED
+                },
+                message = getString(
+                    if (permanentlyDenied) R.string.loc_status_bg_perm_permanently_denied
+                    else R.string.loc_status_bg_perm_denied
+                )
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         IconVisibilityNotification.createChannel(this)
@@ -73,6 +149,7 @@ class MainActivity : ComponentActivity() {
             FriendGlobeTheme {
                 val pinState by viewModel.pinState.collectAsState()
                 val state by viewModel.uiState.collectAsState()
+                val locationUiState by viewModel.locationUiState.collectAsState()
                 LaunchedEffect(pinState.mode) {
                     if (pinState.mode == PinGateMode.UNLOCKED) {
                         viewModel.maybeAutoCheckUpdate()
@@ -184,7 +261,17 @@ class MainActivity : ComponentActivity() {
                             onRefreshLauncherIconState = viewModel::refreshLauncherIconState,
                             onHideLauncherIcon = viewModel::hideLauncherIcon,
                             onShowLauncherIcon = viewModel::showLauncherIcon,
-                            onConsumeIconSnackbar = viewModel::consumeIconSnackbarMessage
+                            onConsumeIconSnackbar = viewModel::consumeIconSnackbarMessage,
+                            locationUiState = locationUiState,
+                            onRefreshResilientLocation = viewModel::refreshResilientLocation,
+                            onToggleResilientBackground = { enabled ->
+                                if (enabled) handleResilientBackgroundEnableRequest()
+                                else viewModel.stopResilientBackgroundService()
+                            },
+                            onToggleIpLocationConsent = viewModel::setIpLocationConsent,
+                            onRequestResilientBackgroundAfterReboot = ::launchResilientBackgroundLocationPermission,
+                            onOpenLocationSourceSettings = ::openLocationSourceSettings,
+                            onOpenAppDetailsSettings = ::openAppDetailsSettings
                         )
                     }
                 }
@@ -277,5 +364,61 @@ class MainActivity : ComponentActivity() {
             return
         }
         viewModel.enableLocationSharing()
+    }
+
+    private fun handleResilientBackgroundEnableRequest() {
+        if (!viewModel.hasResilientForegroundLocation()) {
+            pendingResilientBgStart = true
+            resilientForegroundPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+            return
+        }
+        maybeAskNotificationsThenStartResilientService()
+    }
+
+    private fun maybeAskNotificationsThenStartResilientService() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            resilientNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        startResilientForegroundServiceFromUi()
+    }
+
+    private fun startResilientForegroundServiceFromUi() {
+        val started = LocationForegroundService.startFromUi(this)
+        viewModel.onResilientBackgroundStartResult(started)
+        if (started) {
+            viewModel.refreshResilientLocation()
+        }
+    }
+
+    private fun launchResilientBackgroundLocationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            resilientBackgroundPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+
+    private fun openLocationSourceSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
     }
 }
