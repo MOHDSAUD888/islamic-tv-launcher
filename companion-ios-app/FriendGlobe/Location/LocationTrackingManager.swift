@@ -532,7 +532,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                     "actionURL": settingsURLString
                 ]
             )
-            _ = await pushCachedStatusAsync(forceGpsOff: !gpsEnabled)
+            _ = await pushCachedStatusAsync(forceGpsOff: true)
             runOnMain { [weak self] in
                 self?.lastStatusMessage = "TV requested location, but GPS is off."
             }
@@ -549,26 +549,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         runOnMain { [weak self] in
             guard let self else { return }
             self.lastStatusMessage = "TV ping received — fetching live fix"
-            self.pendingSyncBoostActive = true
-            self.forceNextFix = true
-            self.applyAccuracyMode(moving: self.currentMovingMode, forceBest: true)
-            if self.isTracking {
-                self.locationManager.startUpdatingLocation()
-            }
-
-            self.syncFallbackWorkItem?.cancel()
-            let fallback = DispatchWorkItem { [weak self] in
-                guard let self, self.forceNextFix else { return }
-                self.forceNextFix = false
-                self.pendingSyncBoostActive = false
-                self.syncFallbackWorkItem = nil
-                self.applyAccuracyMode(moving: self.currentMovingMode, forceBest: false)
-                Task { [weak self] in
-                    _ = await self?.pushCachedStatusAsync(forceGpsOff: false)
-                }
-            }
-            self.syncFallbackWorkItem = fallback
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.syncFallbackDelaySeconds, execute: fallback)
+            self.scheduleSyncBoostWithFallback(restartUpdatesIfTracking: true)
         }
     }
 
@@ -580,12 +561,33 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         if gpsEnabled && Self.isAuthorized(authStatus) {
             runOnMain { [weak self] in
                 guard let self, self.isTracking else { return }
-                self.pendingSyncBoostActive = true
-                self.forceNextFix = true
-                self.applyAccuracyMode(moving: self.currentMovingMode, forceBest: true)
+                self.scheduleSyncBoostWithFallback(restartUpdatesIfTracking: false)
             }
         }
         return await pushCachedStatusAsync(forceGpsOff: !gpsEnabled)
+    }
+
+    private func scheduleSyncBoostWithFallback(restartUpdatesIfTracking: Bool) {
+        syncFallbackWorkItem?.cancel()
+        pendingSyncBoostActive = true
+        forceNextFix = true
+        applyAccuracyMode(moving: currentMovingMode, forceBest: true)
+        if restartUpdatesIfTracking && isTracking {
+            locationManager.startUpdatingLocation()
+        }
+
+        let fallback = DispatchWorkItem { [weak self] in
+            guard let self, self.forceNextFix else { return }
+            self.forceNextFix = false
+            self.pendingSyncBoostActive = false
+            self.syncFallbackWorkItem = nil
+            self.applyAccuracyMode(moving: self.currentMovingMode, forceBest: false)
+            Task { [weak self] in
+                _ = await self?.pushCachedStatusAsync(forceGpsOff: false)
+            }
+        }
+        syncFallbackWorkItem = fallback
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.syncFallbackDelaySeconds, execute: fallback)
     }
 
     private func handleBackgroundRefresh(_ task: BGAppRefreshTask) {
@@ -596,8 +598,10 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             return
         }
 
-        let completionBox = OneShotCompletion { success in
+        let completionBox = OneShotCompletion { [weak task] success in
+            guard let task else { return }
             task.setTaskCompleted(success: success)
+            task.expirationHandler = nil
         }
         let workTask = Task { [weak self] in
             guard let self else {
