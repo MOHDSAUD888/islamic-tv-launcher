@@ -49,9 +49,10 @@ enum PinLockManager {
             return 0
         }
 
-        let rebooted =
-            (state.bootTimeSec >= 0 && currentBootTimeSec >= 0 && state.bootTimeSec != currentBootTimeSec)
-            || (state.lastMonotonicMs > 0 && nowMonotonicMs < state.lastMonotonicMs)
+        // On XNU/iOS, kern.boottime shifts with settimeofday()/NTP adjustments instead of staying
+        // immutable like Android's BOOT_COUNT, so detect reboots solely via monotonic regression.
+        // `currentBootTimeSec` is kept in the signature and LockoutState for schema compatibility.
+        let rebooted = state.lastMonotonicMs > 0 && nowMonotonicMs < state.lastMonotonicMs
 
         let remWall = clampedPositiveDelta(until: state.lockoutUntilWallMs, now: nowWallMs)
         if rebooted {

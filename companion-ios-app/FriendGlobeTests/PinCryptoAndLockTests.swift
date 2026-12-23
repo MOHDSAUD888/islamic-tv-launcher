@@ -230,11 +230,11 @@ final class PinCryptoAndLockTests: XCTestCase {
             PinLockManager.maxLockoutMs
         )
 
-        // Reboot detected via bootTimeSec change -> falls back to remWall.
+        // bootTimeSec drift (e.g. NTP adjustment) does NOT trigger reboot fallback or discard remElapsed.
         XCTAssertEqual(
             PinLockManager.remainingLockoutMs(
                 state,
-                nowWallMs: baseWall + 15_000,
+                nowWallMs: baseWall + 60_000,
                 nowMonotonicMs: baseMono + 15_000,
                 currentBootTimeSec: boot + 60
             ),
@@ -257,6 +257,49 @@ final class PinCryptoAndLockTests: XCTestCase {
                 nowWallMs: baseWall + 60_000,
                 nowMonotonicMs: baseMono + 60_000,
                 currentBootTimeSec: boot
+            ),
+            0
+        )
+    }
+
+    func testForwardWallClockAndBootTimeShiftDoesNotBypassLockout() {
+        let baseWall: Int64 = 1_700_000_000_000
+        let baseMono: Int64 = 500_000
+        let boot: Int64 = 1_699_999_500
+
+        // 10 failed attempts -> 30-minute (1,800,000 ms) lockout.
+        var state = PinLockManager.reset()
+        for _ in 0..<10 {
+            state = PinLockManager.recordFailure(
+                state,
+                nowWallMs: baseWall,
+                nowMonotonicMs: baseMono,
+                currentBootTimeSec: boot
+            )
+        }
+        XCTAssertEqual(state.failedAttempts, 10)
+        XCTAssertEqual(state.lockoutUntilWallMs, baseWall + PinLockManager.maxLockoutMs)
+        XCTAssertEqual(state.lockoutUntilMonotonicMs, baseMono + PinLockManager.maxLockoutMs)
+
+        // Simulate Settings -> Date & Time forward +1 hour without rebooting:
+        // XNU shifts kern.boottime by +3600s alongside the wall clock, while mach_continuous_time advances 5s.
+        XCTAssertEqual(
+            PinLockManager.remainingLockoutMs(
+                state,
+                nowWallMs: baseWall + 3_600_000,
+                nowMonotonicMs: baseMono + 5_000,
+                currentBootTimeSec: boot + 3_600
+            ),
+            PinLockManager.maxLockoutMs - 5_000
+        )
+
+        // Once monotonic uptime actually passes 30 minutes, lockout expires even with shifted boottime.
+        XCTAssertEqual(
+            PinLockManager.remainingLockoutMs(
+                state,
+                nowWallMs: baseWall + 3_600_000,
+                nowMonotonicMs: baseMono + PinLockManager.maxLockoutMs,
+                currentBootTimeSec: boot + 3_600
             ),
             0
         )
