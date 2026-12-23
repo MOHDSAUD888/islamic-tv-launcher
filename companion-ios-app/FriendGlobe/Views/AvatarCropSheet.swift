@@ -17,8 +17,14 @@ struct AvatarCropSheet: View {
     @State private var zoom: CGFloat = 1
     @State private var rotationDeg: CGFloat = 0
     @State private var offset: CGSize = .zero
-    @State private var gestureStartZoom: CGFloat?
-    @State private var gestureStartOffset: CGSize?
+    @State private var dragSessionID: UUID?
+    @State private var dragLastTranslation: CGSize = .zero
+    @State private var dragBlockedSessionID: UUID?
+    @State private var magnifySessionID: UUID?
+    @State private var magnifyLastValue: CGFloat = 1
+    @State private var magnifyBlockedSessionID: UUID?
+    @GestureState private var activeDragID: UUID? = nil
+    @GestureState private var activeMagnifyID: UUID? = nil
 
     var body: some View {
         VStack(spacing: 12) {
@@ -197,33 +203,63 @@ struct AvatarCropSheet: View {
 
     private var cropGesture: some Gesture {
         DragGesture(minimumDistance: 1)
-            .onChanged { value in
-                let anchor = gestureStartOffset ?? offset
-                if gestureStartOffset == nil {
-                    gestureStartOffset = anchor
+            .updating($activeDragID) { _, state, _ in
+                if state == nil {
+                    state = UUID()
                 }
+            }
+            .onChanged { value in
+                guard let liveID = activeDragID, dragBlockedSessionID != liveID else {
+                    return
+                }
+                if dragSessionID != liveID {
+                    dragSessionID = liveID
+                    dragLastTranslation = .zero
+                    dragBlockedSessionID = nil
+                }
+                let deltaWidth = value.translation.width - dragLastTranslation.width
+                let deltaHeight = value.translation.height - dragLastTranslation.height
+                dragLastTranslation = value.translation
                 let candidate = CGSize(
-                    width: anchor.width + value.translation.width / viewportSize,
-                    height: anchor.height + value.translation.height / viewportSize
+                    width: offset.width + deltaWidth / viewportSize,
+                    height: offset.height + deltaHeight / viewportSize
                 )
                 offset = clampedOffset(candidate, zoom: zoom)
             }
             .onEnded { _ in
-                gestureStartOffset = nil
+                dragSessionID = nil
+                dragLastTranslation = .zero
+                dragBlockedSessionID = nil
             }
             .simultaneously(
                 with: MagnificationGesture()
-                    .onChanged { value in
-                        let anchor = gestureStartZoom ?? zoom
-                        if gestureStartZoom == nil {
-                            gestureStartZoom = anchor
+                    .updating($activeMagnifyID) { _, state, _ in
+                        if state == nil {
+                            state = UUID()
                         }
-                        let nextZoom = AvatarPhotoEncoder.clampZoom(anchor * value)
+                    }
+                    .onChanged { value in
+                        guard value.isFinite,
+                              value > 0,
+                              let liveID = activeMagnifyID,
+                              magnifyBlockedSessionID != liveID else {
+                            return
+                        }
+                        if magnifySessionID != liveID {
+                            magnifySessionID = liveID
+                            magnifyLastValue = 1
+                            magnifyBlockedSessionID = nil
+                        }
+                        let deltaScale = value / magnifyLastValue
+                        magnifyLastValue = value
+                        let nextZoom = AvatarPhotoEncoder.clampZoom(zoom * deltaScale)
                         zoom = nextZoom
                         offset = clampedOffset(offset, zoom: nextZoom)
                     }
                     .onEnded { _ in
-                        gestureStartZoom = nil
+                        magnifySessionID = nil
+                        magnifyLastValue = 1
+                        magnifyBlockedSessionID = nil
                     }
             )
     }
@@ -240,15 +276,21 @@ struct AvatarCropSheet: View {
     private func rotateClockwise() {
         rotationDeg = AvatarPhotoEncoder.normalizedRotationDegrees(rotationDeg + 90)
         offset = .zero
-        gestureStartOffset = nil
+        dragBlockedSessionID = activeDragID ?? dragSessionID
+        dragSessionID = nil
+        dragLastTranslation = .zero
     }
 
     private func resetTransform() {
         zoom = 1
         rotationDeg = 0
         offset = .zero
-        gestureStartZoom = nil
-        gestureStartOffset = nil
+        dragBlockedSessionID = activeDragID ?? dragSessionID
+        dragSessionID = nil
+        dragLastTranslation = .zero
+        magnifyBlockedSessionID = activeMagnifyID ?? magnifySessionID
+        magnifySessionID = nil
+        magnifyLastValue = 1
     }
 
     private func confirmCrop() {

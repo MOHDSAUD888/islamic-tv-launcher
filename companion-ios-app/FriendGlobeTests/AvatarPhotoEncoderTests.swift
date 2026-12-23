@@ -401,18 +401,21 @@ final class AvatarPhotoEncoderTests: XCTestCase {
         var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-        let context = try XCTUnwrap(
-            CGContext(
-                data: &buffer,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo
+        try buffer.withUnsafeMutableBytes { rawBuffer in
+            let baseAddress = try XCTUnwrap(rawBuffer.baseAddress)
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: bitmapInfo
+                )
             )
-        )
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
         let offset = y * bytesPerRow + x * 4
         return (buffer[offset], buffer[offset + 1], buffer[offset + 2], buffer[offset + 3])
     }
