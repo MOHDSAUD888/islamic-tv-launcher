@@ -17,14 +17,14 @@ struct AvatarCropSheet: View {
     @State private var zoom: CGFloat = 1
     @State private var rotationDeg: CGFloat = 0
     @State private var offset: CGSize = .zero
-    @State private var dragSessionID: UUID?
+    @GestureState private var isDragActive: Bool = false
+    @GestureState private var isMagnifyActive: Bool = false
+    @State private var dragSessionActive: Bool = false
+    @State private var dragBlockedUntilEnd: Bool = false
     @State private var dragLastTranslation: CGSize = .zero
-    @State private var dragBlockedSessionID: UUID?
-    @State private var magnifySessionID: UUID?
+    @State private var magnifySessionActive: Bool = false
+    @State private var magnifyBlockedUntilEnd: Bool = false
     @State private var magnifyLastValue: CGFloat = 1
-    @State private var magnifyBlockedSessionID: UUID?
-    @GestureState private var activeDragID: UUID? = nil
-    @GestureState private var activeMagnifyID: UUID? = nil
 
     var body: some View {
         VStack(spacing: 12) {
@@ -57,6 +57,16 @@ struct AvatarCropSheet: View {
         .environment(\.colorScheme, .dark)
         .onChange(of: zoom) { nextZoom in
             offset = clampedOffset(offset, zoom: nextZoom)
+        }
+        .onChange(of: isDragActive) { active in
+            if !active {
+                resetDragGestureState()
+            }
+        }
+        .onChange(of: isMagnifyActive) { active in
+            if !active {
+                resetMagnifyGestureState()
+            }
         }
     }
 
@@ -203,19 +213,14 @@ struct AvatarCropSheet: View {
 
     private var cropGesture: some Gesture {
         DragGesture(minimumDistance: 1)
-            .updating($activeDragID) { _, state, _ in
-                if state == nil {
-                    state = UUID()
-                }
+            .updating($isDragActive) { _, state, _ in
+                state = true
             }
             .onChanged { value in
-                guard let liveID = activeDragID, dragBlockedSessionID != liveID else {
-                    return
-                }
-                if dragSessionID != liveID {
-                    dragSessionID = liveID
+                guard !dragBlockedUntilEnd else { return }
+                if !dragSessionActive {
+                    dragSessionActive = true
                     dragLastTranslation = .zero
-                    dragBlockedSessionID = nil
                 }
                 let deltaWidth = value.translation.width - dragLastTranslation.width
                 let deltaHeight = value.translation.height - dragLastTranslation.height
@@ -227,28 +232,20 @@ struct AvatarCropSheet: View {
                 offset = clampedOffset(candidate, zoom: zoom)
             }
             .onEnded { _ in
-                dragSessionID = nil
-                dragLastTranslation = .zero
-                dragBlockedSessionID = nil
+                resetDragGestureState()
             }
             .simultaneously(
                 with: MagnificationGesture()
-                    .updating($activeMagnifyID) { _, state, _ in
-                        if state == nil {
-                            state = UUID()
-                        }
+                    .updating($isMagnifyActive) { _, state, _ in
+                        state = true
                     }
                     .onChanged { value in
-                        guard value.isFinite,
-                              value > 0,
-                              let liveID = activeMagnifyID,
-                              magnifyBlockedSessionID != liveID else {
+                        guard !magnifyBlockedUntilEnd, value.isFinite, value > 0 else {
                             return
                         }
-                        if magnifySessionID != liveID {
-                            magnifySessionID = liveID
+                        if !magnifySessionActive {
+                            magnifySessionActive = true
                             magnifyLastValue = 1
-                            magnifyBlockedSessionID = nil
                         }
                         let deltaScale = value / magnifyLastValue
                         magnifyLastValue = value
@@ -257,9 +254,7 @@ struct AvatarCropSheet: View {
                         offset = clampedOffset(offset, zoom: nextZoom)
                     }
                     .onEnded { _ in
-                        magnifySessionID = nil
-                        magnifyLastValue = 1
-                        magnifyBlockedSessionID = nil
+                        resetMagnifyGestureState()
                     }
             )
     }
@@ -273,11 +268,25 @@ struct AvatarCropSheet: View {
         )
     }
 
+    private func resetDragGestureState() {
+        dragSessionActive = false
+        dragBlockedUntilEnd = false
+        dragLastTranslation = .zero
+    }
+
+    private func resetMagnifyGestureState() {
+        magnifySessionActive = false
+        magnifyBlockedUntilEnd = false
+        magnifyLastValue = 1
+    }
+
     private func rotateClockwise() {
         rotationDeg = AvatarPhotoEncoder.normalizedRotationDegrees(rotationDeg + 90)
         offset = .zero
-        dragBlockedSessionID = activeDragID ?? dragSessionID
-        dragSessionID = nil
+        if dragSessionActive || isDragActive {
+            dragBlockedUntilEnd = true
+        }
+        dragSessionActive = false
         dragLastTranslation = .zero
     }
 
@@ -285,11 +294,15 @@ struct AvatarCropSheet: View {
         zoom = 1
         rotationDeg = 0
         offset = .zero
-        dragBlockedSessionID = activeDragID ?? dragSessionID
-        dragSessionID = nil
+        if dragSessionActive || isDragActive {
+            dragBlockedUntilEnd = true
+        }
+        dragSessionActive = false
         dragLastTranslation = .zero
-        magnifyBlockedSessionID = activeMagnifyID ?? magnifySessionID
-        magnifySessionID = nil
+        if magnifySessionActive || isMagnifyActive {
+            magnifyBlockedUntilEnd = true
+        }
+        magnifySessionActive = false
         magnifyLastValue = 1
     }
 
