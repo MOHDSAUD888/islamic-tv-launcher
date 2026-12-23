@@ -189,7 +189,7 @@ enum PinCrypto {
             }
         }
 
-        guard status == kCCSuccess else {
+        guard status == Int32(kCCSuccess) else {
             if !derived.isEmpty {
                 derived.resetBytes(in: 0..<derived.count)
             }

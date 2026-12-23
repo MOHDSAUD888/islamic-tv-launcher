@@ -85,18 +85,28 @@ enum PayloadValidator {
         return String(String(String.UnicodeScalarView(allowed)).prefix(maxDeviceIdLength))
     }
 
+    /// Truncates a string to at most `maxUTF16Length` UTF-16 code units without splitting extended grapheme clusters.
+    static func truncateUTF16(_ value: String, maxUTF16Length: Int) -> String {
+        guard maxUTF16Length > 0, !value.isEmpty else { return "" }
+        var result = ""
+        var utf16Count = 0
+        for character in value {
+            let charUTF16Count = character.utf16.count
+            if utf16Count + charUTF16Count > maxUTF16Length {
+                break
+            }
+            result.append(character)
+            utf16Count += charUTF16Count
+        }
+        return result
+    }
+
     /// Preserves whole extended grapheme clusters up to Firebase's 16 UTF-16 code unit limit.
     static func sanitizeEmoji(_ emoji: String) -> String {
         let trimmed = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return defaultEmoji }
-        var result = ""
-        for character in trimmed {
-            if result.utf16.count + character.utf16.count > maxEmojiUTF16Length {
-                break
-            }
-            result.append(character)
-        }
-        return result.isEmpty ? defaultEmoji : result
+        let truncated = truncateUTF16(trimmed, maxUTF16Length: maxEmojiUTF16Length)
+        return truncated.isEmpty ? defaultEmoji : truncated
     }
 
     /// Builds the strict `/friendRegistry/{uid}` payload (`$other: false`).
@@ -111,18 +121,16 @@ enum PayloadValidator {
         updatedAt: Any = [".sv": "timestamp"]
     ) -> [String: Any] {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeName = trimmedName.isEmpty
-            ? defaultDisplayName
-            : String(trimmedName.prefix(maxDisplayNameLength))
+        let truncatedName = truncateUTF16(trimmedName, maxUTF16Length: maxDisplayNameLength)
+        let safeName = truncatedName.isEmpty ? defaultDisplayName : truncatedName
 
         let safeEmoji = sanitizeEmoji(emoji)
 
         let trimmedVehicle = vehiclePref
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased(with: enUSPOSIX)
-        let safeVehicle = trimmedVehicle.isEmpty
-            ? defaultVehiclePref
-            : String(trimmedVehicle.prefix(maxVehiclePrefLength))
+        let truncatedVehicle = truncateUTF16(trimmedVehicle, maxUTF16Length: maxVehiclePrefLength)
+        let safeVehicle = truncatedVehicle.isEmpty ? defaultVehiclePref : truncatedVehicle
 
         let trimmedPhoto = photoData.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePhoto = (trimmedPhoto.hasPrefix("data:image/") && trimmedPhoto.utf16.count <= maxPhotoDataLength)
@@ -220,9 +228,12 @@ enum PayloadValidator {
         }
         if let btConnected {
             dict["bt"] = NSNumber(value: btConnected)
-            let cleanBtName = btName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanBtName = truncateUTF16(
+                btName.trimmingCharacters(in: .whitespacesAndNewlines),
+                maxUTF16Length: maxBtNameLength
+            )
             if !cleanBtName.isEmpty {
-                dict["btName"] = String(cleanBtName.prefix(maxBtNameLength))
+                dict["btName"] = cleanBtName
             }
         }
         if let charging {

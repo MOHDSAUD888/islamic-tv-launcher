@@ -71,9 +71,9 @@ On iOS 16+, first enable **Settings → Privacy & Security → Developer Mode** 
 When ready to move beyond 7-day sideloading:
 
 1. Enroll in the [Apple Developer Program](https://developer.apple.com/programs/).
-2. Register App ID `com.gathin.friendglobe` with **Background Modes** (`location`, `fetch`) enabled, and create a Distribution certificate + App Store provisioning profile (or use Xcode automatic signing with your `DEVELOPMENT_TEAM`).
+2. Register App ID `com.gathin.friendglobe`, ensure `UIBackgroundModes` (`location`, `fetch`) remain declared in `Info.plist` (these are app bundle `Info.plist` entries, not Apple Developer portal App ID capability toggles), and create a Distribution certificate + App Store provisioning profile (or use Xcode automatic signing with your `DEVELOPMENT_TEAM`).
 3. In App Store Connect, create the **Friend Globe** app record matching bundle ID `com.gathin.friendglobe`.
-4. Add your signing secrets (`.p12` cert, password, provisioning profile, App Store Connect API key) to GitHub Actions, replace `CODE_SIGNING_ALLOWED=NO` with `xcodebuild archive` + `xcodebuild -exportArchive` (using an `ExportOptions.plist`), and upload the signed `.ipa` with `xcrun altool` or `xcrun notarytool` / App Store Connect API for TestFlight distribution.
+4. Add your signing secrets (`.p12` cert, password, provisioning profile, App Store Connect API key) to GitHub Actions, replace `CODE_SIGNING_ALLOWED=NO` with `xcodebuild archive` + `xcodebuild -exportArchive` (using an `ExportOptions.plist`), and upload the signed `.ipa` with `xcrun altool --upload-app`, Transporter, or the App Store Connect API for TestFlight distribution.
 
 ## Android → iOS Parity & Limitations Matrix
 

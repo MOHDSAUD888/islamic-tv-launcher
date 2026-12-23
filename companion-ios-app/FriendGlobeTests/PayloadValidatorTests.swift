@@ -82,6 +82,61 @@ final class PayloadValidatorTests: XCTestCase {
         XCTAssertEqual(PayloadValidator.sanitizeEmoji("😎" + familySkin), "😎")
     }
 
+    func testTruncateUTF16PreservesGraphemeClustersWithinCap() {
+        XCTAssertEqual(PayloadValidator.truncateUTF16("hello", maxUTF16Length: 0), "")
+        XCTAssertEqual(PayloadValidator.truncateUTF16("hello", maxUTF16Length: -4), "")
+        XCTAssertEqual(PayloadValidator.truncateUTF16("", maxUTF16Length: 10), "")
+
+        // 40 grinning faces = 80 UTF-16 code units -> truncates to 32 faces (64 UTF-16).
+        let emojiName = String(repeating: "😀", count: 40)
+        let truncatedName = PayloadValidator.truncateUTF16(emojiName, maxUTF16Length: PayloadValidator.maxDisplayNameLength)
+        XCTAssertEqual(truncatedName.utf16.count, PayloadValidator.maxDisplayNameLength)
+        XCTAssertEqual(truncatedName.count, 32)
+        XCTAssertEqual(truncatedName, String(repeating: "😀", count: 32))
+
+        // Odd UTF-16 boundary must not split a 2-unit surrogate pair.
+        XCTAssertEqual(PayloadValidator.truncateUTF16("A😀B", maxUTF16Length: 2), "A")
+        XCTAssertEqual(PayloadValidator.truncateUTF16("A😀B", maxUTF16Length: 3), "A😀")
+
+        // Family ZWJ emoji is 11 UTF-16 units; btName cap (24) keeps "A" + two whole clusters (23 UTF-16).
+        let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+        let btInput = "A" + family + family + family
+        let truncatedBt = PayloadValidator.truncateUTF16(btInput, maxUTF16Length: PayloadValidator.maxBtNameLength)
+        XCTAssertEqual(truncatedBt, "A" + family + family)
+        XCTAssertLessThanOrEqual(truncatedBt.utf16.count, PayloadValidator.maxBtNameLength)
+
+        let token = PayloadValidator.generateWriteToken()
+        let registry = PayloadValidator.buildRegistryDictionary(
+            displayName: "X" + String(repeating: family, count: 7),
+            emoji: "😎",
+            vehiclePref: String(repeating: "😀", count: 12),
+            writeToken: token,
+            isSharingLocation: true
+        )
+        let safeDisplayName = registry["displayName"] as? String ?? ""
+        XCTAssertLessThanOrEqual(safeDisplayName.utf16.count, PayloadValidator.maxDisplayNameLength)
+        XCTAssertEqual(safeDisplayName, "X" + String(repeating: family, count: 5))
+        let safeVehicle = registry["vehiclePref"] as? String ?? ""
+        XCTAssertLessThanOrEqual(safeVehicle.utf16.count, PayloadValidator.maxVehiclePrefLength)
+        XCTAssertEqual(safeVehicle, String(repeating: "😀", count: 8))
+
+        let ping = PayloadValidator.buildLocationPingDictionary(
+            displayName: "Saud",
+            lat: 26.86,
+            lng: 80.90,
+            speedKmh: 0,
+            bearingDeg: 0,
+            accuracyM: 5,
+            batteryPct: 80,
+            btConnected: true,
+            btName: btInput,
+            timestampMs: 1_797_875_238_456
+        )
+        let safeBt = ping["btName"] as? String ?? ""
+        XCTAssertEqual(safeBt, "A" + family + family)
+        XCTAssertLessThanOrEqual(safeBt.utf16.count, PayloadValidator.maxBtNameLength)
+    }
+
     func testRegistryDictionaryExactKeysAndPhotoValidation() {
         let token = PayloadValidator.generateWriteToken()
         let baseKeys: Set<String> = [

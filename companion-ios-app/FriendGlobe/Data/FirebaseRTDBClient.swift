@@ -6,7 +6,7 @@ actor FirebaseRTDBClient {
     static let initialBackoffSeconds: TimeInterval = 2
     static let maxBackoffSeconds: TimeInterval = 60
 
-    private static let minWriteTokenLength = 24
+    private static let validWriteTokenRange = 24...64
     private static let writeTimeoutSec: TimeInterval = 20
     private static let sseTimeoutSec: TimeInterval = 300
     private static let pathSegmentAllowed: CharacterSet = {
@@ -155,7 +155,7 @@ actor FirebaseRTDBClient {
         writeToken: String
     ) async throws -> String {
         let cleanToken = writeToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard cleanToken.count >= Self.minWriteTokenLength else {
+        guard Self.validWriteTokenRange.contains(cleanToken.count) else {
             throw FirebaseError.invalidURL
         }
         let body = try PayloadValidator.buildRegistryJSONData(
@@ -192,7 +192,7 @@ actor FirebaseRTDBClient {
         timestampMs: Int64
     ) async throws {
         let cleanToken = writeToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard cleanToken.count >= Self.minWriteTokenLength else {
+        guard Self.validWriteTokenRange.contains(cleanToken.count) else {
             throw FirebaseError.invalidURL
         }
         let body = try PayloadValidator.buildLocationPingJSONData(

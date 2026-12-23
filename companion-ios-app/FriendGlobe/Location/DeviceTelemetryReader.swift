@@ -290,7 +290,8 @@ final class DeviceTelemetryReader {
         if let port = matched {
             nextConnected = true
             let trimmed = port.portName.trimmingCharacters(in: .whitespacesAndNewlines)
-            nextName = trimmed.isEmpty ? "Connected" : String(trimmed.prefix(PayloadValidator.maxBtNameLength))
+            let truncated = PayloadValidator.truncateUTF16(trimmed, maxUTF16Length: PayloadValidator.maxBtNameLength)
+            nextName = truncated.isEmpty ? "Connected" : truncated
         } else {
             // Never report classic BT radio as off; iOS does not expose that state.
             nextConnected = nil

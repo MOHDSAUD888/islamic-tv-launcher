@@ -115,8 +115,9 @@ struct OnboardingView: View {
             loadPickedPhoto(newItem)
         }
         .onChange(of: displayName) { nextValue in
-            if nextValue.count > PayloadValidator.maxDisplayNameLength {
-                displayName = String(nextValue.prefix(PayloadValidator.maxDisplayNameLength))
+            let clamped = PayloadValidator.truncateUTF16(nextValue, maxUTF16Length: PayloadValidator.maxDisplayNameLength)
+            if clamped != nextValue {
+                displayName = clamped
             }
             if localError != nil {
                 localError = nil
@@ -287,6 +288,9 @@ struct OnboardingView: View {
                     .textInputAutocapitalization(.never)
                     .submitLabel(.search)
                     .focused($focusedField, equals: .emojiSearch)
+                    .onSubmit {
+                        focusedField = nil
+                    }
 
                 if !searchQuery.isEmpty {
                     Button {

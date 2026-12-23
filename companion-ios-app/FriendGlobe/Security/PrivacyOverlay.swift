@@ -20,7 +20,6 @@ struct PrivacyOverlay: ViewModifier {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.15), value: scenePhase)
         .animation(.easeInOut(duration: 0.15), value: isCaptured)
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
             isCaptured = UIScreen.main.isCaptured

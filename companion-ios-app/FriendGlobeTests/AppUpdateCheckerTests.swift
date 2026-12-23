@@ -131,9 +131,9 @@ final class AppUpdateCheckerTests: XCTestCase {
         let lock = NSLock()
         var capturedURL: URL?
         UpdateStubURLProtocol.setHandler { request in
-            lock.lock()
-            capturedURL = request.url
-            lock.unlock()
+            lock.withLock {
+                capturedURL = request.url
+            }
             return (200, Data(remoteJSON.utf8))
         }
 
@@ -144,9 +144,7 @@ final class AppUpdateCheckerTests: XCTestCase {
         )
         XCTAssertEqual(result?.versionCode, 999)
         XCTAssertEqual(result?.sha256, "deadbeef")
-        lock.lock()
-        let recordedURL = capturedURL
-        lock.unlock()
+        let recordedURL = lock.withLock { capturedURL }
         let query = URLComponents(url: try XCTUnwrap(recordedURL), resolvingAgainstBaseURL: false)?.queryItems ?? []
         XCTAssertEqual(query.first(where: { $0.name == "t" })?.value, "1797875238456")
         XCTAssertEqual(recordedURL?.host, "saud-friend-globe-888.web.app")

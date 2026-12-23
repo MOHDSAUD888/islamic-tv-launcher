@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct PinLockView: View {
     @ObservedObject var viewModel: AppViewModel
@@ -11,7 +12,7 @@ struct PinLockView: View {
     @State private var savedCodeConfirmed: Bool = false
     @State private var copiedFeedback: Bool = false
 
-    private let lockoutTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var lockoutTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
     private let maxPinLength = 6
     private let minPinLength = 4
@@ -44,6 +45,7 @@ struct PinLockView: View {
                     .frame(maxWidth: 420)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .onReceive(lockoutTimer) { _ in
@@ -425,7 +427,13 @@ struct PinLockView: View {
 
                 Button {
                     triggerHaptic()
-                    UIPasteboard.general.string = code
+                    UIPasteboard.general.setItems(
+                        [[UTType.plainText.identifier: code]],
+                        options: [
+                            .localOnly: true,
+                            .expirationDate: Date().addingTimeInterval(120)
+                        ]
+                    )
                     copiedFeedback = true
                 } label: {
                     HStack(spacing: 6) {
@@ -506,6 +514,7 @@ struct PinLockView: View {
                 .keyboardType(.asciiCapable)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled(true)
+                .submitLabel(.done)
                 .padding(.horizontal, 16)
                 .frame(height: 54)
                 .background(AppTheme.emojiBoxBg)

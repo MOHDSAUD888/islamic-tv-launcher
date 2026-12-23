@@ -156,6 +156,8 @@ struct AvatarCropSheet: View {
                         .foregroundColor(AppTheme.orbitBlue)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Rotate 90 degrees clockwise")
@@ -170,6 +172,8 @@ struct AvatarCropSheet: View {
                         .foregroundColor(AppTheme.textMuted)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Reset crop")
@@ -191,6 +195,7 @@ struct AvatarCropSheet: View {
                     .foregroundColor(AppTheme.textMuted)
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 

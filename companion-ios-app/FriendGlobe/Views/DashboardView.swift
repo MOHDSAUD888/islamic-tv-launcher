@@ -13,7 +13,7 @@ struct DashboardView: View {
     @State private var avatarImage: UIImage? = nil
     @State private var lastDecodedPhotoData: String = ""
 
-    private let telemetryTimer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    @State private var telemetryTimer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
     private let setupGuideAnchorId = "setup_guide_card"
 
@@ -434,14 +434,17 @@ struct DashboardView: View {
             Spacer()
 
             if let actionTitle {
-                Button(actionTitle, action: action)
-                    .font(.caption.weight(.bold))
-                    .foregroundColor(AppTheme.onSecondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(AppTheme.orbitBlue)
-                    .clipShape(Capsule())
-                    .buttonStyle(.plain)
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(AppTheme.onSecondary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(AppTheme.orbitBlue)
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
         }
     }

@@ -481,7 +481,8 @@ final class AppViewModel: ObservableObject {
         errorMessage = nil
         statusMessage = nil
 
-        let safeName = String(trimmedName.prefix(PayloadValidator.maxDisplayNameLength))
+        let truncatedName = PayloadValidator.truncateUTF16(trimmedName, maxUTF16Length: PayloadValidator.maxDisplayNameLength)
+        let safeName = truncatedName.isEmpty ? PayloadValidator.defaultDisplayName : truncatedName
         let safeEmoji = PayloadValidator.sanitizeEmoji(emoji)
         let rawVehicle = vehiclePref
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -688,6 +689,7 @@ final class AppViewModel: ObservableObject {
             return
         }
 
+        let toggleEpoch = sharingToggleEpoch
         isSyncingNow = true
         errorMessage = nil
         statusMessage = "Requesting fresh location fix..."
@@ -697,12 +699,19 @@ final class AppViewModel: ObservableObject {
             await locationManager.syncNow()
             guard sessionStore.loadProfile() != nil else { return }
             reloadProfileFromStore()
+            guard toggleEpoch == sharingToggleEpoch,
+                  profile?.isSharingLocation == true else {
+                return
+            }
             statusMessage = locationManager.lastStatusMessage ?? "Sync complete."
         }
     }
 
     func reloadProfileFromStore() {
-        profile = sessionStore.loadProfile()
+        let next = sessionStore.loadProfile()
+        if next != profile {
+            profile = next
+        }
     }
 
     func refreshFromForeground() {

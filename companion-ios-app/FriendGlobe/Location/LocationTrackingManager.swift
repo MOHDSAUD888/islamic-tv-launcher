@@ -40,6 +40,10 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     private var heartbeatTimer: Timer?
     private var statusDebounceWorkItem: DispatchWorkItem?
     private var syncFallbackWorkItem: DispatchWorkItem?
+    private var syncListenerChain: Task<Void, Never>?
+    private var syncListenerDesired: Bool = false
+    private var syncListenerEpoch: Int = 0
+    private var syncListenerActive: Bool = false
 
     private var previousPushed: LocationSample?
     private var lastKnownSample: LocationSample?
@@ -284,11 +288,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                 BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.bgRefreshIdentifier)
             }
 
-            if let rtdbClient = self.rtdbClient {
-                Task {
-                    await rtdbClient.stopSyncRequestListener()
-                }
-            }
+            self.stopSyncListener()
             self.lastStatusMessage = "Location sharing paused"
         }
     }
@@ -505,12 +505,57 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     }
 
     private func startSyncListener() {
-        guard let rtdbClient else { return }
-        Task { [weak self] in
-            await rtdbClient.startSyncRequestListener { [weak self] in
-                Task { [weak self] in
-                    await self?.handleSyncRequest()
+        runOnMain { [weak self] in
+            guard let self, let rtdbClient = self.rtdbClient else { return }
+            if self.syncListenerActive && self.syncListenerDesired {
+                return
+            }
+            self.syncListenerDesired = true
+            self.syncListenerEpoch &+= 1
+            let epoch = self.syncListenerEpoch
+            let previous = self.syncListenerChain
+            self.syncListenerChain = Task { @MainActor [weak self] in
+                if let previous {
+                    await previous.value
                 }
+                guard let self,
+                      self.syncListenerEpoch == epoch,
+                      self.syncListenerDesired else {
+                    return
+                }
+                self.syncListenerActive = true
+                await rtdbClient.startSyncRequestListener { [weak self] in
+                    Task { [weak self] in
+                        await self?.handleSyncRequest()
+                    }
+                }
+                if self.syncListenerEpoch != epoch || !self.syncListenerDesired {
+                    await rtdbClient.stopSyncRequestListener()
+                    if self.syncListenerEpoch == epoch {
+                        self.syncListenerActive = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopSyncListener() {
+        runOnMain { [weak self] in
+            guard let self else { return }
+            self.syncListenerDesired = false
+            self.syncListenerEpoch &+= 1
+            let previous = self.syncListenerChain
+            let rtdbClient = self.rtdbClient
+            self.syncListenerChain = Task { @MainActor [weak self] in
+                if let previous {
+                    await previous.value
+                }
+                guard let rtdbClient else {
+                    self?.syncListenerActive = false
+                    return
+                }
+                await rtdbClient.stopSyncRequestListener()
+                self?.syncListenerActive = false
             }
         }
     }
@@ -564,7 +609,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                 self.scheduleSyncBoostWithFallback(restartUpdatesIfTracking: false)
             }
         }
-        return await pushCachedStatusAsync(forceGpsOff: !gpsEnabled)
+        return await pushCachedStatusAsync(forceGpsOff: !gpsEnabled || authStatus == .denied || authStatus == .restricted)
     }
 
     private func scheduleSyncBoostWithFallback(restartUpdatesIfTracking: Bool) {
@@ -633,12 +678,14 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         }
     }
 
-    private func scheduleHeartbeatTimer() {
+    private func scheduleHeartbeatTimer(minimumDelayMs: Int64? = nil) {
         runOnMain { [weak self] in
             guard let self, self.isTracking else { return }
             self.heartbeatTimer?.invalidate()
             let delayMs: Int64
-            if self.lastPushMs <= 0 {
+            if let minimumDelayMs {
+                delayMs = max(1_000, minimumDelayMs)
+            } else if self.lastPushMs <= 0 {
                 delayMs = LocationTrackingPolicy.idleHeartbeatMs
             } else {
                 let remaining = LocationTrackingPolicy.nextHeartbeatDelayMs(
@@ -663,8 +710,10 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                     Task { [weak self] in
                         _ = await self?.pushCachedStatusAsync(forceGpsOff: false)
                     }
+                    self.scheduleHeartbeatTimer(minimumDelayMs: LocationTrackingPolicy.idleHeartbeatMs)
+                } else {
+                    self.scheduleHeartbeatTimer()
                 }
-                self.scheduleHeartbeatTimer()
             }
         }
     }
