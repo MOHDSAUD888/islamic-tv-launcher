@@ -16,7 +16,9 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     private static let bgRefreshIntervalSeconds: TimeInterval = 15 * 60
     private static let statusDebounceSeconds: TimeInterval = 0.8
     private static let syncFallbackDelaySeconds: TimeInterval = 8.0
-    private static let idleDistanceFilterMeters: CLLocationDistance = 10
+    private static let syncPollMinIntervalMs: Int64 = 15_000
+    private static let syncPollMaxAgeMs: Int64 = 120_000
+    private static let idleDistanceFilterMeters: CLLocationDistance = kCLDistanceFilterNone
     private static let pushBackgroundTaskName = "FriendGlobePush"
     private static let wakeBackgroundTaskName = "FriendGlobeWake"
 
@@ -52,6 +54,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     private var lastReportedSpeedKmh: Double = 0
     private var lastPushMs: Int64 = 0
     private var lastMoveMs: Int64 = 0
+    private var lastSyncPollMs: Int64 = 0
     private var currentMovingMode: Bool = false
     private var isUsingBestAccuracy: Bool?
     private var pendingSyncBoostActive: Bool = false
@@ -237,6 +240,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             self.previousPushed = nil
             self.lastPushMs = 0
             self.lastMoveMs = 0
+            self.lastSyncPollMs = 0
             self.currentMovingMode = false
             self.isUsingBestAccuracy = nil
             self.pendingSyncBoostActive = false
@@ -281,6 +285,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             self.previousPushed = nil
             self.lastPushMs = 0
             self.lastMoveMs = 0
+            self.lastSyncPollMs = 0
             self.currentMovingMode = false
             self.isUsingBestAccuracy = nil
             self.pendingSyncBoostActive = false
@@ -400,6 +405,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             self.lastKnownSample = sample
             self.lastReportedSpeedKmh = decision.reportedSpeedKmh
             self.updateExitGeofenceIfNeeded(lat: lat, lng: lng, accuracyM: location.horizontalAccuracy)
+            self.pollSyncRequestIfNeeded(nowMs: nowMs)
 
             if decision.movingMode != self.currentMovingMode || force {
                 self.currentMovingMode = decision.movingMode
@@ -768,6 +774,10 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     private func handleSyncRequest() async {
         guard let profile = sessionStore?.loadProfile(), profile.isSharingLocation else { return }
 
+        await MainActor.run {
+            self.beginWakeBackgroundTask()
+        }
+
         let gpsEnabled = await refreshGpsEnabledAsync()
         let authStatus = await currentAuthorizationStatusAsync()
 
@@ -784,7 +794,9 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             )
             _ = await pushCachedStatusAsync(forceGpsOff: true)
             runOnMain { [weak self] in
-                self?.lastStatusMessage = "TV requested location, but GPS is off."
+                guard let self else { return }
+                self.lastStatusMessage = "TV requested location, but GPS is off."
+                self.endPendingWakeBackgroundTask()
             }
             return
         }
@@ -800,6 +812,25 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             guard let self else { return }
             self.lastStatusMessage = "TV ping received — fetching live fix"
             self.scheduleSyncBoostWithFallback(restartUpdatesIfTracking: true)
+        }
+    }
+
+    private func pollSyncRequestIfNeeded(nowMs: Int64) {
+        guard isTracking, let rtdbClient else { return }
+        guard nowMs - lastSyncPollMs >= Self.syncPollMinIntervalMs else { return }
+        lastSyncPollMs = nowMs
+        let pollBgTask = BackgroundTaskBox(name: Self.wakeBackgroundTaskName)
+        pollBgTask.beginIfOnMain()
+        Task { [weak self] in
+            defer { pollBgTask.end() }
+            guard let self else { return }
+            let fired = await rtdbClient.checkPendingSyncRequest(
+                nowMs: nowMs,
+                maxAgeMs: Self.syncPollMaxAgeMs
+            )
+            if fired {
+                await self.handleSyncRequest()
+            }
         }
     }
 
@@ -920,6 +951,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                     Task { [weak self] in
                         _ = await self?.pushCachedStatusAsync(forceGpsOff: false)
                     }
+                    self.pollSyncRequestIfNeeded(nowMs: nowMs)
                     self.scheduleHeartbeatTimer(minimumDelayMs: LocationTrackingPolicy.idleHeartbeatMs)
                 } else {
                     self.scheduleHeartbeatTimer()

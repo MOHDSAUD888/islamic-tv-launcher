@@ -585,6 +585,78 @@ final class FirebaseClientTests: XCTestCase {
         XCTAssertEqual(sseAuthParams.snapshot, ["old-sse-token", "refreshed-sse-token"])
     }
 
+    func testRecordPolledSyncRequestSnapshotFreshnessAndDedupe() {
+        var tracker = FirebaseRTDBClient.SyncRequestTracker()
+        let nowMs: Int64 = 1_797_875_300_000
+
+        // Initial null seeds 0 so the very first fresh ping fires.
+        XCTAssertFalse(tracker.recordPolledSnapshot(timestamp: nil, nowMs: nowMs, maxAgeMs: 120_000))
+        XCTAssertTrue(tracker.recordPolledSnapshot(timestamp: nowMs - 10_000, nowMs: nowMs, maxAgeMs: 120_000))
+        // Duplicate timestamp does not fire again.
+        XCTAssertFalse(tracker.recordPolledSnapshot(timestamp: nowMs - 10_000, nowMs: nowMs, maxAgeMs: 120_000))
+        // Slight future server clock skew fires.
+        XCTAssertTrue(tracker.recordPolledSnapshot(timestamp: nowMs + 2_000, nowMs: nowMs, maxAgeMs: 120_000))
+
+        // Initial numeric snapshot seeds without firing.
+        var seeded = FirebaseRTDBClient.SyncRequestTracker()
+        XCTAssertFalse(seeded.recordPolledSnapshot(timestamp: nowMs - 5_000, nowMs: nowMs, maxAgeMs: 120_000))
+        // Stale newer timestamp advances seed without firing.
+        XCTAssertFalse(seeded.recordPolledSnapshot(timestamp: nowMs + 50_000, nowMs: nowMs + 200_000, maxAgeMs: 120_000))
+        XCTAssertFalse(seeded.recordPolledSnapshot(timestamp: nowMs + 50_000, nowMs: nowMs + 50_000, maxAgeMs: 120_000))
+    }
+
+    func testCheckPendingSyncRequestHandlesNull401RetryAndDeduplicates() async throws {
+        let store = SessionStore(storage: InMemorySecureStorage())
+        let nowSec: Int64 = 1_700_000_000
+        let nowMs: Int64 = nowSec * 1_000
+        store.saveAuthSession(StoredAuthSession(
+            uid: "uid-poll",
+            idToken: "expired-poll-token",
+            refreshToken: "rt-poll",
+            expiresAtEpochSec: nowSec + 3_600
+        ))
+
+        let step = LockedList<Int>()
+        FirebaseStubURLProtocol.setHandler { request, _ in
+            let url = try XCTUnwrap(request.url)
+            if url.host == "securetoken.googleapis.com" {
+                let json = """
+                {
+                  "id_token": "fresh-poll-token",
+                  "refresh_token": "rt-poll-2",
+                  "expires_in": "3600",
+                  "user_id": "uid-poll"
+                }
+                """
+                return .init(statusCode: 200, body: Data(json.utf8))
+            }
+
+            let idx = step.count
+            step.append(idx)
+            switch idx {
+            case 0:
+                return .init(statusCode: 200, body: Data("null".utf8))
+            case 1:
+                return .init(statusCode: 401, body: Data("{\"error\":\"Permission denied\"}".utf8))
+            default:
+                return .init(statusCode: 200, body: Data("\(nowMs - 5_000)".utf8))
+            }
+        }
+
+        let session = makeStubSession()
+        let auth = FirebaseAuthClient(config: testConfig, sessionStore: store, session: session, nowEpochSec: { nowSec })
+        let rtdb = FirebaseRTDBClient(config: testConfig, authClient: auth, session: session)
+
+        let first = await rtdb.checkPendingSyncRequest(nowMs: nowMs, maxAgeMs: 120_000)
+        XCTAssertFalse(first)
+
+        let second = await rtdb.checkPendingSyncRequest(nowMs: nowMs, maxAgeMs: 120_000)
+        XCTAssertTrue(second)
+
+        let third = await rtdb.checkPendingSyncRequest(nowMs: nowMs, maxAgeMs: 120_000)
+        XCTAssertFalse(third)
+    }
+
     private func assertIsJSONBoolean(
         _ value: Any?,
         expected: Bool,

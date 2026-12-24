@@ -8,7 +8,7 @@ actor FirebaseRTDBClient {
 
     private static let validWriteTokenRange = 24...64
     private static let writeTimeoutSec: TimeInterval = 20
-    private static let sseTimeoutSec: TimeInterval = 300
+    private static let sseTimeoutSec: TimeInterval = 65
     private static let pathSegmentAllowed: CharacterSet = {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/;?#%")
@@ -48,6 +48,26 @@ actor FirebaseRTDBClient {
             }
             lastTs = ts
             return true
+        }
+
+        mutating func recordPolledSnapshot(timestamp: Int64?, nowMs: Int64, maxAgeMs: Int64) -> Bool {
+            guard let ts = timestamp, ts > 0 else {
+                if !initialSeen {
+                    initialSeen = true
+                    lastTs = 0
+                }
+                return false
+            }
+            guard initialSeen else {
+                initialSeen = true
+                lastTs = ts
+                return false
+            }
+            guard ts > lastTs else {
+                return false
+            }
+            lastTs = ts
+            return (nowMs - ts) <= maxAgeMs
         }
 
         mutating func reset() {
@@ -248,6 +268,69 @@ actor FirebaseRTDBClient {
     /// Cancels the active SSE listener task and resets reconnect/tracking state cleanly.
     func stopSyncRequestListener() async {
         stopSyncRequestListenerInternal()
+    }
+
+    /// Reads `/syncRequests/{uid}.json?auth={idToken}` once as a fallback when SSE drops during screen lock.
+    func fetchSyncRequestTimestamp() async throws -> Int64? {
+        guard config.isConfigured else {
+            throw FirebaseError.notConfigured
+        }
+        var didForceRefresh = false
+        while true {
+            let credentials = try await authClient.validIdToken(forceRefresh: didForceRefresh)
+            guard !credentials.uid.isEmpty else {
+                throw FirebaseError.missingToken
+            }
+            let url = try makeDatabaseURL(
+                pathSegments: ["syncRequests", credentials.uid],
+                idToken: credentials.idToken
+            )
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = Self.writeTimeoutSec
+
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw FirebaseError.invalidResponse
+            }
+            if http.statusCode == 401 && !didForceRefresh {
+                didForceRefresh = true
+                continue
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw FirebaseError.httpError(
+                    statusCode: http.statusCode,
+                    body: String(decoding: data, as: UTF8.self)
+                )
+            }
+            let raw = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            if raw is NSNull || raw == nil {
+                return nil
+            }
+            return Self.parseNonNegativeInt64(raw)
+        }
+    }
+
+    /// Polls `/syncRequests/{uid}.json` and fires `onRequested` only for fresh timestamps newer than the last seen ping.
+    @discardableResult
+    func checkPendingSyncRequest(
+        nowMs: Int64,
+        maxAgeMs: Int64 = 120_000,
+        onRequested: (@Sendable () -> Void)? = nil
+    ) async -> Bool {
+        guard config.isConfigured else { return false }
+        let ts: Int64?
+        do {
+            ts = try await fetchSyncRequestTimestamp()
+        } catch {
+            return false
+        }
+        if syncTracker.recordPolledSnapshot(timestamp: ts, nowMs: nowMs, maxAgeMs: maxAgeMs) {
+            onRequested?()
+            return true
+        }
+        return false
     }
 
     /// Pure parser returning a numeric timestamp for `put`/`patch` events at root `"/"`, or `nil` otherwise.
