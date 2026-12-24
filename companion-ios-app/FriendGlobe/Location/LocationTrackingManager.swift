@@ -475,7 +475,8 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         // Setting allowsBackgroundLocationUpdates without UIBackgroundModes=location throws NSInternalInconsistencyException.
         if Self.hasLocationBackgroundMode {
             locationManager.allowsBackgroundLocationUpdates = true
-            locationManager.showsBackgroundLocationIndicator = true
+            // Keep false so Always-authorized tracking does not show a persistent blue pill in Dynamic Island.
+            locationManager.showsBackgroundLocationIndicator = false
         }
         locationManager.pausesLocationUpdatesAutomatically = false
         locationManager.activityType = .other
