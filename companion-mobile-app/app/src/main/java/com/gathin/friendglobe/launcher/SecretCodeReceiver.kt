@@ -30,6 +30,12 @@ class SecretCodeReceiver : BroadcastReceiver() {
 
     private fun openAppKeepingIconHidden(context: Context) {
         val appCtx = context.applicationContext
+        val isHidden = LauncherIconManager.isHidden(appCtx)
+        if (isHidden) {
+            // Re-post before startActivity because Android 10+ BAL and OEMs (OriginOS/HyperOS)
+            // can silently abort background launches without throwing an exception.
+            IconVisibilityNotification.show(appCtx)
+        }
         val openIntent = Intent(appCtx, MainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -42,9 +48,6 @@ class SecretCodeReceiver : BroadcastReceiver() {
             Log.i(TAG, "Opened MainActivity via master secret code (icon state unchanged)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch MainActivity from master secret code", e)
-            if (LauncherIconManager.isHidden(appCtx)) {
-                IconVisibilityNotification.show(appCtx)
-            }
             try {
                 Toast.makeText(
                     appCtx,

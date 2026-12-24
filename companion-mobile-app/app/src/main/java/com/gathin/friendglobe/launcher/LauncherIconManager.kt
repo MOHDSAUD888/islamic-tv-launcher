@@ -150,7 +150,7 @@ object LauncherIconManager {
 
     fun isAliasEnabledInPM(ctx: Context): Boolean {
         val appContext = ctx.applicationContext
-        return readAliasEnabledState(appContext.packageManager, aliasComponent(appContext)) ?: false
+        return readAliasEnabledState(appContext.packageManager, aliasComponent(appContext)) ?: true
     }
 
     /**
@@ -303,10 +303,10 @@ object LauncherIconManager {
 
     private fun readPersistedHidden(ctx: Context): Boolean =
         try {
-            prefs(ctx).getBoolean(KEY_HIDDEN, true)
+            prefs(ctx).getBoolean(KEY_HIDDEN, false)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read launcher icon preference", e)
-            true
+            false
         }
 
     // Synchronous commit is intentional so icon visibility state is flushed before hide()/show() returns.
@@ -357,12 +357,12 @@ object LauncherIconManager {
 
     internal fun isComponentStateEnabled(state: Int): Boolean =
         when (state) {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
             PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> false
-            else -> false
+            else -> true
         }
 
     internal fun resolveEffectiveHidden(pmEnabled: Boolean?, persistedHidden: Boolean): Boolean =

@@ -1097,9 +1097,9 @@ private fun oemAutoStartHint(): String {
         m.contains("oppo") || m.contains("realme") || m.contains("oneplus") ->
             "Enable Auto-launch + Allow background activity"
         m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") ->
-            "Turn ON Autostart → Battery saver → No restrictions"
+            "Turn ON Autostart → Battery saver → No restrictions + Background pop-up"
         m.contains("vivo") || m.contains("iqoo") ->
-            "Enable Autostart + High background power use"
+            "Enable Autostart + High background power use + Background pop-up"
         m.contains("samsung") ->
             "Battery → Unrestricted (not Sleeping apps)"
         else ->

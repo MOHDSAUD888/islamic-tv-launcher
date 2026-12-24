@@ -14,13 +14,13 @@ class LauncherIconManagerTest {
 
     @Test
     fun componentStateEnabledMapsAllAndroidComponentStates() {
-        assertFalse(LauncherIconManager.isComponentStateEnabled(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT))
+        assertTrue(LauncherIconManager.isComponentStateEnabled(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT))
         assertTrue(LauncherIconManager.isComponentStateEnabled(PackageManager.COMPONENT_ENABLED_STATE_ENABLED))
         assertFalse(LauncherIconManager.isComponentStateEnabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED))
         assertFalse(LauncherIconManager.isComponentStateEnabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER))
         assertFalse(LauncherIconManager.isComponentStateEnabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED))
-        // Unknown state falls back to hidden (manifest default enabled="false")
-        assertFalse(LauncherIconManager.isComponentStateEnabled(-99))
+        // Unknown state falls back to visible (manifest default enabled="true")
+        assertTrue(LauncherIconManager.isComponentStateEnabled(-99))
     }
 
     @Test
