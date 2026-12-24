@@ -220,6 +220,7 @@ final class PayloadValidatorTests: XCTestCase {
             timestampMs: nowMs
         )
         XCTAssertEqual(clamped["_type"] as? String, "location")
+        XCTAssertEqual(clamped["platform"] as? String, "ios")
         XCTAssertEqual(clamped["tid"] as? String, "SK")
         XCTAssertEqual(clamped["lat"] as? Double ?? -1, 90.0, accuracy: 0.0001)
         XCTAssertEqual(clamped["lon"] as? Double ?? 1, -180.0, accuracy: 0.0001)

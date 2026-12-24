@@ -215,6 +215,7 @@ enum PayloadValidator {
 
         var dict: [String: Any] = [
             "_type": "location",
+            "platform": "ios",
             "lat": safeLat,
             "lon": safeLng,
             "tst": timestampMs,
