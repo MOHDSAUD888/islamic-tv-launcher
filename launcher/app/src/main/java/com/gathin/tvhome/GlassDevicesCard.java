@@ -6,16 +6,13 @@ import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.LruCache;
@@ -26,6 +23,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -35,22 +33,22 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
- * Compact frosted Liquid Glass mini-list card in the bottom-left dark space above the dock.
+ * Dark frosted Liquid Glass device telemetry card on the left side of the Earth scene.
  * Uses crisp vector symbol icons per row (Charging bolt, Bluetooth rune, Ringer bell/vibrate/silent)
- * so every device fits on one tidy line with minimal footprint beside the 3D Earth.
+ * and {@link DeviceGlassDrawables} glass surfaces harmonized with {@link GlobeTextureView}.
  */
 final class GlassDevicesCard {
 
     private static final int MAX_VISIBLE_DEVICES = 5;
 
     private static final int COLOR_GREEN = 0xFF4CE0B3;
-    private static final int COLOR_RED = 0xFFFF5252;
-    private static final int COLOR_CORAL = 0xFFFF8A80;
+    private static final int COLOR_RED = 0xFFFF6B6B;
     private static final int COLOR_AMBER = 0xFFFFD54F;
-    private static final int COLOR_MUTED = 0xB8FFFFFF;
+    private static final int COLOR_MUTED = 0x9EB4C8E0;
     private static final int COLOR_DIM = 0x4DFFFFFF;
 
     private final Context ctx;
@@ -76,8 +74,11 @@ final class GlassDevicesCard {
     }
 
     private final LinearLayout card;
+    private final View headerDot;
     private final TextView countView;
+    private final MaxHeightScrollView rowsScroll;
     private final LinearLayout rowsBox;
+    private final TextView scrollHintView;
     private final LruCache<String, Bitmap> photoCache = new LruCache<>(16);
     private final List<View> rowViews = new ArrayList<>();
     private final List<View> markViews = new ArrayList<>();
@@ -93,6 +94,8 @@ final class GlassDevicesCard {
 
     private List<FriendLocation> lastFriends = Collections.emptyList();
     private boolean shown = true;
+    private boolean interactive = true;
+    private Runnable pendingFocusRestore;
 
     void setOnDeviceClickListener(OnDeviceClickListener listener) {
         this.clickListener = listener;
@@ -128,7 +131,8 @@ final class GlassDevicesCard {
     }
 
     boolean focusFirstDevice() {
-        if (rowViews.isEmpty()) return false;
+        if (!shown || !interactive || rowViews.isEmpty()) return false;
+        scrollRowIntoView(0, false);
         return rowViews.get(0).requestFocus();
     }
 
@@ -142,44 +146,100 @@ final class GlassDevicesCard {
 
         card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(new LiquidGlassCardDrawable(d));
-        card.setPadding(dp(11), dp(9), dp(11), dp(9));
+        card.setBackground(DeviceGlassDrawables.createCardSurface(d));
+        // Keep 8dp card + 4dp rowsBox horizontal padding (= 12dp total) so 1.018x row focus scale never clips.
+        card.setPadding(dp(8), dp(8), dp(8), dp(4));
+        card.setClipChildren(false);
+        card.setClipToPadding(false);
         card.setFocusable(false);
         card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(4), 0, dp(4), 0);
+        header.setClipChildren(false);
+        header.setClipToPadding(false);
 
-        TextView title = label(9.5f, 0xE8EAF2FF, R.string.font_medium);
+        headerDot = new View(ctx);
+        headerDot.setBackground(new StatusDotDrawable(0x55FFFFFF, false));
+        LinearLayout.LayoutParams hdp = new LinearLayout.LayoutParams(dp(5), dp(5));
+        hdp.setMarginEnd(dp(6));
+        header.addView(headerDot, hdp);
+
+        TextView title = label(10.0f, 0xDEE8F5FF, R.string.font_medium);
         title.setText("DEVICES");
-        title.setLetterSpacing(0.16f);
+        title.setLetterSpacing(0.18f);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        countView = label(9.5f, COLOR_GREEN, R.string.font_medium);
-        countView.setText("0");
-        header.addView(countView);
+        countView = label(9.5f, 0x99FFFFFF, R.string.font_medium);
+        countView.setText("0 live");
+        countView.setGravity(Gravity.CENTER);
+        countView.setPadding(dp(7), dp(1), dp(7), dp(1));
+        countView.setBackground(DeviceGlassDrawables.createHeaderLivePillSurface(d, false));
+        header.addView(countView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(18)));
 
         View topSep = new View(ctx);
-        topSep.setBackgroundColor(0x36FFFFFF);
+        topSep.setBackgroundColor(0x24FFFFFF);
         LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f)));
-        tsp.topMargin = dp(6);
-        tsp.bottomMargin = dp(6);
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        tsp.setMarginStart(dp(4));
+        tsp.setMarginEnd(dp(4));
+        tsp.topMargin = dp(4);
+        // Combined with rowsBox top padding (4dp), keeps the visual 5dp gap unchanged.
+        tsp.bottomMargin = dp(1);
         card.addView(topSep, tsp);
+
+        int maxViewportPx = MAX_VISIBLE_DEVICES * dp(56)
+                + (MAX_VISIBLE_DEVICES - 1) * dp(4)
+                + dp(4) * 2;
+        rowsScroll = new MaxHeightScrollView(ctx, maxViewportPx);
+        rowsScroll.setFocusable(false);
+        rowsScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        rowsScroll.setVerticalScrollBarEnabled(false);
+        rowsScroll.setHorizontalScrollBarEnabled(false);
+        rowsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        rowsScroll.setVerticalFadingEdgeEnabled(true);
+        rowsScroll.setFadingEdgeLength(dp(12));
+        // Must clip at ScrollView bounds so off-screen rows never bleed over the card bottom/footer.
+        // rowsBox keeps 4dp internal padding + clipChildren=false so 1.018x row scale fits without clipping.
+        rowsScroll.setClipChildren(true);
+        rowsScroll.setClipToPadding(true);
+        rowsScroll.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRect(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        rowsScroll.setClipToOutline(true);
+        rowsScroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> updateScrollHint());
 
         rowsBox = new LinearLayout(ctx);
         rowsBox.setOrientation(LinearLayout.VERTICAL);
-        card.addView(rowsBox, new LinearLayout.LayoutParams(
+        rowsBox.setPadding(dp(4), dp(4), dp(4), dp(4));
+        rowsBox.setClipChildren(true);
+        rowsBox.setClipToPadding(false);
+        rowsScroll.addView(rowsBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(rowsScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        scrollHintView = label(8.6f, COLOR_MUTED, R.string.font_regular);
+        scrollHintView.setSingleLine(true);
+        scrollHintView.setGravity(Gravity.END);
+        scrollHintView.setPadding(dp(4), dp(2), dp(4), dp(4));
+        scrollHintView.setVisibility(View.GONE);
+        card.addView(scrollHintView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                dp(306), ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(344), ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
-        lp.setMarginStart(dp(34));
-        lp.topMargin = dp(104);
+        lp.setMarginStart(dp(28));
+        lp.topMargin = dp(148);
 
         View anchor = root.findViewById(R.id.hero);
         int idx = anchor != null ? root.indexOfChild(anchor) : -1;
@@ -193,7 +253,15 @@ final class GlassDevicesCard {
     }
 
     void setFriends(List<FriendLocation> friends) {
-        lastFriends = friends != null ? new ArrayList<>(friends) : Collections.emptyList();
+        if (friends == null || friends.isEmpty()) {
+            lastFriends = Collections.emptyList();
+        } else {
+            List<FriendLocation> copy = new ArrayList<>(friends.size());
+            for (FriendLocation f : friends) {
+                if (f != null) copy.add(f);
+            }
+            lastFriends = copy;
+        }
         render(lastFriends);
     }
 
@@ -202,6 +270,9 @@ final class GlassDevicesCard {
     }
 
     void setVisible(boolean visible) {
+        if (!visible) {
+            cancelPendingFocusRestore();
+        }
         if (shown == visible) return;
         shown = visible;
         card.animate().cancel();
@@ -221,15 +292,25 @@ final class GlassDevicesCard {
     }
 
     void setInteractive(boolean interactive) {
+        if (!interactive) {
+            cancelPendingFocusRestore();
+        }
         this.interactive = interactive;
         render(lastFriends);
     }
 
-    private boolean interactive = true;
+    private void cancelPendingFocusRestore() {
+        if (pendingFocusRestore != null) {
+            rowsBox.removeCallbacks(pendingFocusRestore);
+            pendingFocusRestore = null;
+        }
+    }
 
     private void render(List<FriendLocation> friends) {
+        cancelPendingFocusRestore();
         int prevRowIdx = -1;
         int prevCol = 0; // 0 = row, 1 = mark, 2 = track, 3 = ping
+        int prevScrollY = rowsScroll.getScrollY();
         for (int i = 0; i < rowViews.size(); i++) {
             if (rowViews.get(i).hasFocus()) { prevRowIdx = i; prevCol = 0; break; }
             if (markViews.get(i).hasFocus()) { prevRowIdx = i; prevCol = 1; break; }
@@ -242,45 +323,72 @@ final class GlassDevicesCard {
         trackViews.clear();
         pingViews.clear();
         int total = friends.size();
+        boolean hasLive = total > 0;
+        headerDot.setBackground(new StatusDotDrawable(hasLive ? COLOR_GREEN : 0x55FFFFFF, false));
         countView.setText(total + " live");
-        countView.setTextColor(total > 0 ? COLOR_GREEN : COLOR_MUTED);
+        countView.setTextColor(hasLive ? COLOR_GREEN : 0x99FFFFFF);
+        countView.setBackground(DeviceGlassDrawables.createHeaderLivePillSurface(d, hasLive));
 
         if (total == 0) {
-            TextView empty = label(9.5f, COLOR_MUTED, R.string.font_regular);
+            TextView empty = label(10.2f, COLOR_MUTED, R.string.font_regular);
             empty.setText("No active devices");
-            empty.setPadding(0, dp(2), 0, dp(2));
+            empty.setPadding(dp(4), dp(8), dp(4), dp(8));
             rowsBox.addView(empty);
+            scrollHintView.setVisibility(View.GONE);
+            rowsScroll.scrollTo(0, 0);
             return;
         }
 
         long now = System.currentTimeMillis();
-        int showCount = Math.min(total, MAX_VISIBLE_DEVICES);
-        for (int i = 0; i < showCount; i++) {
+        for (int i = 0; i < total; i++) {
+            View rowContainer = buildRow(friends.get(i), i, now);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
             if (i > 0) {
-                View sep = new View(ctx);
-                sep.setBackgroundColor(0x1CFFFFFF);
-                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.75f)));
-                sp.topMargin = dp(8);
-                sp.bottomMargin = dp(8);
-                rowsBox.addView(sep, sp);
+                rlp.topMargin = dp(4);
             }
-            rowsBox.addView(buildRow(friends.get(i), i, now));
+            rowsBox.addView(rowContainer, rlp);
         }
         wireRowKeyNavigation();
-        if (prevRowIdx >= 0 && !rowViews.isEmpty()) {
-            int idx = Math.min(prevRowIdx, rowViews.size() - 1);
-            View target = prevCol == 1 ? markViews.get(idx)
-                    : (prevCol == 2 ? trackViews.get(idx)
-                    : (prevCol == 3 ? pingViews.get(idx) : rowViews.get(idx)));
-            target.post(target::requestFocus);
+
+        final boolean showHint = total > MAX_VISIBLE_DEVICES;
+        if (showHint) {
+            scrollHintView.setVisibility(View.VISIBLE);
+            if (prevScrollY <= 0) {
+                scrollHintView.setText(scrollHintText(total, 1, MAX_VISIBLE_DEVICES));
+            }
+        } else {
+            scrollHintView.setVisibility(View.GONE);
+            rowsScroll.scrollTo(0, 0);
         }
 
-        if (total > MAX_VISIBLE_DEVICES) {
-            TextView more = label(8f, COLOR_MUTED, R.string.font_regular);
-            more.setText("+" + (total - MAX_VISIBLE_DEVICES) + " more");
-            more.setPadding(0, dp(3), 0, 0);
-            rowsBox.addView(more);
+        final int restoreIdx = shouldPostFocusRestore(shown, interactive, prevRowIdx, rowViews.size())
+                ? resolveRestoredRowIndex(prevRowIdx, rowViews.size())
+                : -1;
+        if (restoreIdx >= 0 || showHint) {
+            final int col = prevCol;
+            Runnable restore = () -> {
+                pendingFocusRestore = null;
+                if (showHint) {
+                    int maxScroll = Math.max(0, rowsBox.getHeight() - rowsScroll.getHeight());
+                    int targetScroll = Math.max(0, Math.min(prevScrollY, maxScroll));
+                    rowsScroll.scrollTo(0, targetScroll);
+                }
+                if (restoreIdx >= 0 && shown && interactive) {
+                    View target = col == 1 ? markViews.get(restoreIdx)
+                            : (col == 2 ? trackViews.get(restoreIdx)
+                            : (col == 3 ? pingViews.get(restoreIdx) : rowViews.get(restoreIdx)));
+                    if (target.isFocusable()) {
+                        scrollRowIntoView(restoreIdx, false);
+                        target.requestFocus();
+                    }
+                }
+                if (showHint) {
+                    updateScrollHint();
+                }
+            };
+            pendingFocusRestore = restore;
+            rowsBox.post(restore);
         }
     }
 
@@ -296,9 +404,11 @@ final class GlassDevicesCard {
                 if (ev.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return mark.requestFocus();
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_DOWN && idx + 1 < n) {
+                    scrollRowIntoView(idx + 1, true);
                     return rowViews.get(idx + 1).requestFocus();
                 }
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_UP && idx > 0) {
+                    scrollRowIntoView(idx - 1, true);
                     return rowViews.get(idx - 1).requestFocus();
                 }
                 return false;
@@ -308,9 +418,11 @@ final class GlassDevicesCard {
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_LEFT) return row.requestFocus();
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return track.requestFocus();
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_DOWN && idx + 1 < n) {
+                    scrollRowIntoView(idx + 1, true);
                     return markViews.get(idx + 1).requestFocus();
                 }
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_UP && idx > 0) {
+                    scrollRowIntoView(idx - 1, true);
                     return markViews.get(idx - 1).requestFocus();
                 }
                 return false;
@@ -320,9 +432,11 @@ final class GlassDevicesCard {
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_LEFT) return mark.requestFocus();
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return ping.requestFocus();
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_DOWN && idx + 1 < n) {
+                    scrollRowIntoView(idx + 1, true);
                     return trackViews.get(idx + 1).requestFocus();
                 }
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_UP && idx > 0) {
+                    scrollRowIntoView(idx - 1, true);
                     return trackViews.get(idx - 1).requestFocus();
                 }
                 return false;
@@ -338,9 +452,11 @@ final class GlassDevicesCard {
                     return false;
                 }
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_DOWN && idx + 1 < n) {
+                    scrollRowIntoView(idx + 1, true);
                     return pingViews.get(idx + 1).requestFocus();
                 }
                 if (kc == android.view.KeyEvent.KEYCODE_DPAD_UP && idx > 0) {
+                    scrollRowIntoView(idx - 1, true);
                     return pingViews.get(idx - 1).requestFocus();
                 }
                 return false;
@@ -348,76 +464,138 @@ final class GlassDevicesCard {
         }
     }
 
+    private void scrollRowIntoView(int idx, boolean smooth) {
+        if (idx < 0 || idx >= rowsBox.getChildCount()) return;
+        int viewportH = rowsScroll.getHeight();
+        if (viewportH <= 0) return;
+        View rowContainer = rowsBox.getChildAt(idx);
+        int targetY = computeScrollTargetY(
+                rowsScroll.getScrollY(),
+                viewportH,
+                rowContainer.getTop(),
+                rowContainer.getBottom(),
+                dp(4));
+        if (targetY == rowsScroll.getScrollY()) return;
+        if (smooth) {
+            rowsScroll.smoothScrollTo(0, targetY);
+        } else {
+            rowsScroll.scrollTo(0, targetY);
+        }
+    }
+
+    private void updateScrollHint() {
+        int total = rowViews.size();
+        if (total <= MAX_VISIBLE_DEVICES) {
+            scrollHintView.setVisibility(View.GONE);
+            return;
+        }
+        int viewportH = rowsScroll.getHeight();
+        int scrollY = rowsScroll.getScrollY();
+        int first = 0;
+        int last = 0;
+        int pad = dp(4);
+        int count = Math.min(total, rowsBox.getChildCount());
+        if (viewportH > 0) {
+            for (int i = 0; i < count; i++) {
+                View child = rowsBox.getChildAt(i);
+                int cTop = child.getTop();
+                int cBot = child.getBottom();
+                if (cBot > scrollY + pad && cTop < scrollY + viewportH - pad) {
+                    if (first == 0) first = i + 1;
+                    last = i + 1;
+                }
+            }
+        }
+        if (first == 0) {
+            first = 1;
+            last = Math.min(total, MAX_VISIBLE_DEVICES);
+        }
+        scrollHintView.setText(scrollHintText(total, first, last));
+        scrollHintView.setVisibility(View.VISIBLE);
+    }
+
     private View buildRow(FriendLocation f, int index, long now) {
         boolean stale = f.isStale(now);
         boolean fresh = f.lastUpdated > 0 && (now - f.lastUpdated) < 2 * 60_000L;
-        int onlineColor = fresh ? COLOR_GREEN : (stale ? COLOR_RED : COLOR_AMBER);
+        int onlineColor = DeviceGlassDrawables.statusColor(fresh, stale);
 
         LinearLayout container = new LinearLayout(ctx);
         container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(8), dp(5), dp(8), dp(5));
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
+
+        Drawable rowUnfocusedBg = DeviceGlassDrawables.createRowSurface(d, DeviceGlassDrawables.ROW_STATE_UNFOCUSED);
+        Drawable rowFocusedBg = DeviceGlassDrawables.createRowSurface(d, DeviceGlassDrawables.ROW_STATE_ROW_FOCUSED);
+        Drawable rowChildFocusedBg = DeviceGlassDrawables.createRowSurface(d, DeviceGlassDrawables.ROW_STATE_CHILD_FOCUSED);
+        container.setBackground(rowUnfocusedBg);
 
         // Top line: Online dot + Avatar + Name + Speed/Battery + Age
         LinearLayout top = new LinearLayout(ctx);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setMinimumHeight(dp(24));
-        top.setPadding(dp(4), dp(2), dp(4), dp(2));
+        top.setBackground(null);
+        top.setClipChildren(false);
+        top.setClipToPadding(false);
         top.setFocusable(interactive);
         top.setClickable(interactive);
-        GradientDrawable focusBg = new GradientDrawable();
-        focusBg.setColor(0x38FFFC00);
-        focusBg.setCornerRadius(dp(8));
-        focusBg.setStroke(Math.max(1, dp(1)), 0xCCFFFC00);
-        top.setOnFocusChangeListener((v, hasFocus) -> {
-            v.setBackground(hasFocus ? focusBg : null);
-            v.animate().scaleX(hasFocus ? 1.03f : 1f).scaleY(hasFocus ? 1.03f : 1f).setDuration(120).start();
-        });
         top.setOnClickListener(v -> {
             v.playSoundEffect(SoundEffectConstants.CLICK);
             if (clickListener != null) clickListener.onDeviceClicked(f);
         });
 
-        // 0. Online status dot (Green = online, Amber = idle, Red = offline >30m)
+        // 0. Online status dot (6dp core + 10dp translucent halo ring)
         View dot = new View(ctx);
-        GradientDrawable dotBg = new GradientDrawable();
-        dotBg.setShape(GradientDrawable.OVAL);
-        dotBg.setColor(onlineColor);
-        dot.setBackground(dotBg);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        dot.setBackground(new StatusDotDrawable(onlineColor, true));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(10), dp(10));
         dotLp.setMarginEnd(dp(6));
         top.addView(dot, dotLp);
 
-        // 1. Face photo (if set) or Emoji + Name
+        // 1. Face photo (20dp circular with 1dp glass ring) or 20dp circular dark frosted monogram/emoji badge
         Bitmap face = decodeFace(f.bitmojiAvatarUrl);
+        LinearLayout.LayoutParams avp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        avp.setMarginEnd(dp(7));
         if (face != null) {
+            FrameLayout avatarFrame = new FrameLayout(ctx);
             ImageView av = new ImageView(ctx);
             av.setImageDrawable(new CircleBitmapDrawable(face));
-            LinearLayout.LayoutParams avp = new LinearLayout.LayoutParams(dp(22), dp(22));
-            avp.setMarginEnd(dp(7));
-            top.addView(av, avp);
+            avatarFrame.addView(av, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            View ring = new View(ctx);
+            ring.setBackground(DeviceGlassDrawables.createAvatarRingSurface(d));
+            avatarFrame.addView(ring, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            top.addView(avatarFrame, avp);
+        } else {
+            boolean hasEmoji = !f.emoji.isEmpty();
+            TextView badgeAv = label(hasEmoji ? 10.0f : 8.5f, 0xF2FFFFFF, R.string.font_medium);
+            badgeAv.setText(hasEmoji ? f.emoji : FriendLocation.initials(f.displayName));
+            badgeAv.setGravity(Gravity.CENTER);
+            badgeAv.setSingleLine(true);
+            badgeAv.setBackground(DeviceGlassDrawables.createAvatarBadgeSurface(d));
+            top.addView(badgeAv, avp);
         }
-        String glyph = (face == null && !f.emoji.isEmpty()) ? f.emoji + " " : "";
-        TextView name = label(12.2f, 0xF5FFFFFF, R.string.font_medium);
-        name.setTypeface(UiFont.get(ctx, R.string.font_medium), Typeface.BOLD);
+
+        TextView name = label(12.5f, 0xF5FFFFFF, R.string.font_medium);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         if (!f.platform.isEmpty()) {
             PlatformBadgeDrawable badge = new PlatformBadgeDrawable(
-                    f.platform, PlatformBadgeDrawable.defaultColor(f.platform, false), dp(12));
+                    f.platform, PlatformBadgeDrawable.defaultColor(f.platform, false), dp(11.5f));
             name.setCompoundDrawablesRelative(badge, null, null, null);
             name.setCompoundDrawablePadding(dp(4));
         }
-        name.setText(glyph + f.displayName);
+        name.setText(f.displayName);
         top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 2. Live speed when moving, otherwise battery %
         boolean moving = f.isMoving() && !stale;
         String battText = moving
-                ? String.format(java.util.Locale.US, "\u25CF %.0f km/h", f.speedKmh)
+                ? String.format(Locale.US, "\u2022 %.0f km/h", f.speedKmh)
                 : (f.batteryPct >= 0 ? f.batteryPct + "%" : "--");
-        int battColor = moving ? 0xFFFFFC00
+        int battColor = moving ? DeviceGlassDrawables.speedTextColor()
                 : (f.charging == 1 ? COLOR_GREEN
-                : (f.batteryPct >= 0 && f.batteryPct <= 20 ? COLOR_RED : 0xD8FFFFFF));
+                : (f.batteryPct >= 0 && f.batteryPct <= 20 ? COLOR_RED : 0xD8E4F0FF));
         TextView battView = label(10.0f, battColor, R.string.font_medium);
         battView.setText(battText);
         battView.setSingleLine(true);
@@ -426,24 +604,28 @@ final class GlassDevicesCard {
         bp.setMarginStart(dp(6));
         top.addView(battView, bp);
 
-        // 3. Compact age (red when offline)
-        TextView age = label(9.0f, stale ? COLOR_RED : 0xB8FFFFFF, R.string.font_regular);
+        // 3. Compact age (red when stale)
+        TextView age = label(9.0f, stale ? COLOR_RED : COLOR_MUTED, R.string.font_regular);
         age.setText(compactAge(f.lastUpdated, now));
         age.setSingleLine(true);
         age.setGravity(Gravity.END);
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT);
+        age.setMinWidth(dp(28));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ap.setMarginStart(dp(6));
         top.addView(age, ap);
 
         container.addView(top, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(21)));
 
         // Second line: Status icons + MARK/TRACK/PING buttons.
         // For iOS users, show ONLY active/ON (green) icons and hide offline/unsupported ones for a compact row.
         LinearLayout statusRow = new LinearLayout(ctx);
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        statusRow.setPadding(dp(16), dp(3), dp(4), dp(1));
+        statusRow.setPadding(dp(16), 0, 0, 0);
+        statusRow.setClipChildren(false);
+        statusRow.setClipToPadding(false);
 
         boolean showWifi = shouldShowStatusIcon(f.platform, f.wifiOn);
         boolean showCell = shouldShowStatusIcon(f.platform, f.cellOn);
@@ -458,15 +640,15 @@ final class GlassDevicesCard {
 
         if (showWifi) {
             int wifiColor = f.wifiOn == 1 ? COLOR_GREEN : (f.wifiOn == 0 ? COLOR_RED : COLOR_DIM);
-            addIcon(statusRow, new StatusIcon(StatusIcon.WIFI, wifiColor, f.wifiOn == 0), dp(13));
+            addIcon(statusRow, new StatusIcon(StatusIcon.WIFI, wifiColor, f.wifiOn == 0), dp(12), statusRow.getChildCount() > 0);
         }
         if (showCell) {
             int cellColor = f.cellOn == 1 ? COLOR_GREEN : (f.cellOn == 0 ? COLOR_RED : COLOR_DIM);
-            addIcon(statusRow, new StatusIcon(StatusIcon.CELL, cellColor, f.cellOn == 0), dp(13));
+            addIcon(statusRow, new StatusIcon(StatusIcon.CELL, cellColor, f.cellOn == 0), dp(12), statusRow.getChildCount() > 0);
         }
         if (showGps) {
             int gpsColor = f.gpsOn == 1 ? COLOR_GREEN : (f.gpsOn == 0 ? COLOR_RED : COLOR_DIM);
-            addIcon(statusRow, new StatusIcon(StatusIcon.GPS, gpsColor, f.gpsOn == 0), dp(13));
+            addIcon(statusRow, new StatusIcon(StatusIcon.GPS, gpsColor, f.gpsOn == 0), dp(12), statusRow.getChildCount() > 0);
         }
 
         if (hasLeftGroup && hasRightGroup) {
@@ -474,18 +656,18 @@ final class GlassDevicesCard {
             sepDot.setText("\u00B7");
             LinearLayout.LayoutParams sdp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            sdp.setMarginStart(dp(6));
+            sdp.setMarginStart(dp(5.5f));
             statusRow.addView(sepDot, sdp);
         }
 
         if (showChg) {
             int chgColor = f.charging == 1 ? COLOR_GREEN : (f.charging == 0 ? 0x66FFFFFF : COLOR_DIM);
-            addIcon(statusRow, new StatusIcon(StatusIcon.BOLT, chgColor, f.charging == 0), dp(12));
+            addIcon(statusRow, new StatusIcon(StatusIcon.BOLT, chgColor, f.charging == 0), dp(12), statusRow.getChildCount() > 0);
         }
         if (showBt) {
             int btColor = f.btConnected == 1 ? COLOR_GREEN : (f.btConnected == 0 ? COLOR_RED : COLOR_DIM);
             boolean btSlash = f.btConnected == 0 && "Off".equalsIgnoreCase(f.btName);
-            addIcon(statusRow, new StatusIcon(StatusIcon.BT, btColor, btSlash), dp(12));
+            addIcon(statusRow, new StatusIcon(StatusIcon.BT, btColor, btSlash), dp(12), statusRow.getChildCount() > 0);
         }
         if (showRinger) {
             int ringerType = "silent".equals(f.ringerMode) ? StatusIcon.BELL_OFF
@@ -493,7 +675,7 @@ final class GlassDevicesCard {
             int ringerColor = "silent".equals(f.ringerMode) ? COLOR_RED
                     : ("vibrate".equals(f.ringerMode) ? COLOR_AMBER
                     : ("normal".equals(f.ringerMode) ? COLOR_GREEN : COLOR_DIM));
-            addIcon(statusRow, new StatusIcon(ringerType, ringerColor, false), dp(12));
+            addIcon(statusRow, new StatusIcon(ringerType, ringerColor, false), dp(12), statusRow.getChildCount() > 0);
         }
 
         // Spacer
@@ -503,113 +685,151 @@ final class GlassDevicesCard {
         boolean isMarked = markedUserIds.contains(f.snapUserId);
         ImageView markBtn = new ImageView(ctx);
         markBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        markBtn.setPadding(dp(5), dp(3), dp(5), dp(3));
+        markBtn.setPadding(dp(6), dp(5), dp(6), dp(5));
         markBtn.setContentDescription(isMarked ? "Unmark auto-track" : "Mark for auto-track");
         markBtn.setFocusable(interactive);
         markBtn.setClickable(interactive);
+        int starIdleInk = DeviceGlassDrawables.pillInkColor(DeviceGlassDrawables.VARIANT_MARK, isMarked, false);
+        int starFocusInk = DeviceGlassDrawables.pillInkColor(DeviceGlassDrawables.VARIANT_MARK, isMarked, true);
         StatusIcon starIdle = new StatusIcon(
                 isMarked ? StatusIcon.STAR_FILLED : StatusIcon.STAR_OUTLINE,
-                isMarked ? 0xFF0A1020 : 0xCCFFFFFF, false);
+                starIdleInk, false);
         StatusIcon starFocus = new StatusIcon(
                 isMarked ? StatusIcon.STAR_FILLED : StatusIcon.STAR_OUTLINE,
-                0xFF0A1020, false);
-        GradientDrawable markNormal = new GradientDrawable();
-        markNormal.setColor(isMarked ? COLOR_AMBER : 0x28FFFFFF);
-        markNormal.setCornerRadius(dp(999));
-        markNormal.setStroke(Math.max(1, dp(0.8f)), isMarked ? 0xFFFFFC00 : 0x66FFFFFF);
-        GradientDrawable markFocus = new GradientDrawable();
-        markFocus.setColor(0xEEFFFC00);
-        markFocus.setCornerRadius(dp(999));
+                starFocusInk, false);
+        Drawable markNormal = DeviceGlassDrawables.createPillSurface(
+                d, DeviceGlassDrawables.VARIANT_MARK, isMarked, false);
+        Drawable markFocus = DeviceGlassDrawables.createPillSurface(
+                d, DeviceGlassDrawables.VARIANT_MARK, isMarked, true);
         markBtn.setImageDrawable(starIdle);
         markBtn.setBackground(markNormal);
-        markBtn.setOnFocusChangeListener((v, hasFocus) -> {
-            v.setBackground(hasFocus ? markFocus : markNormal);
-            markBtn.setImageDrawable(hasFocus ? starFocus : starIdle);
-            v.animate().scaleX(hasFocus ? 1.12f : 1f).scaleY(hasFocus ? 1.12f : 1f).setDuration(110).start();
-        });
         markBtn.setOnClickListener(v -> {
             v.playSoundEffect(SoundEffectConstants.CLICK);
             if (markListener != null) markListener.onMarkClicked(f);
         });
-        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(22), dp(17));
+        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(28), dp(23));
         markLp.setMarginEnd(dp(5));
         statusRow.addView(markBtn, markLp);
 
         // Focusable TRACK (auto-follow on TV Map) pill button
         boolean isTracked = trackedUserId != null && trackedUserId.equals(f.snapUserId);
-        TextView trackBtn = label(8.0f, isTracked ? 0xFF0A1020 : 0xFFE8F5FF, R.string.font_medium);
+        int trackNormalInk = DeviceGlassDrawables.pillInkColor(DeviceGlassDrawables.VARIANT_TRACK, isTracked, false);
+        int trackFocusInk = DeviceGlassDrawables.pillInkColor(DeviceGlassDrawables.VARIANT_TRACK, isTracked, true);
+        TextView trackBtn = label(8.6f, trackNormalInk, R.string.font_medium);
         trackBtn.setText(isTracked ? "TRACKING" : "TRACK");
+        trackBtn.setGravity(Gravity.CENTER);
+        trackBtn.setSingleLine(true);
         trackBtn.setLetterSpacing(0.06f);
-        trackBtn.setPadding(dp(7), dp(2), dp(7), dp(2));
+        trackBtn.setPadding(dp(9), 0, dp(9), 0);
         trackBtn.setFocusable(interactive);
         trackBtn.setClickable(interactive);
-        GradientDrawable trackNormal = new GradientDrawable();
-        trackNormal.setColor(isTracked ? COLOR_GREEN : 0x28FFFFFF);
-        trackNormal.setCornerRadius(dp(999));
-        trackNormal.setStroke(Math.max(1, dp(0.8f)), isTracked ? 0xFF6BE3FF : 0x66FFFFFF);
-        GradientDrawable trackFocus = new GradientDrawable();
-        trackFocus.setColor(0xEEFFFC00);
-        trackFocus.setCornerRadius(dp(999));
+        Drawable trackNormal = DeviceGlassDrawables.createPillSurface(
+                d, DeviceGlassDrawables.VARIANT_TRACK, isTracked, false);
+        Drawable trackFocus = DeviceGlassDrawables.createPillSurface(
+                d, DeviceGlassDrawables.VARIANT_TRACK, isTracked, true);
         trackBtn.setBackground(trackNormal);
-        trackBtn.setOnFocusChangeListener((v, hasFocus) -> {
-            v.setBackground(hasFocus ? trackFocus : trackNormal);
-            trackBtn.setTextColor((hasFocus || isTracked) ? 0xFF0A1020 : 0xFFE8F5FF);
-            v.animate().scaleX(hasFocus ? 1.1f : 1f).scaleY(hasFocus ? 1.1f : 1f).setDuration(110).start();
-        });
         trackBtn.setOnClickListener(v -> {
             v.playSoundEffect(SoundEffectConstants.CLICK);
             if (trackListener != null) trackListener.onTrackClicked(f);
         });
         LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(23));
         trackLp.setMarginEnd(dp(5));
         statusRow.addView(trackBtn, trackLp);
 
         // Focusable PING pill button
-        TextView pingBtn = label(8.2f, 0xFFE8F5FF, R.string.font_medium);
+        int pingNormalInk = DeviceGlassDrawables.pillInkColor(DeviceGlassDrawables.VARIANT_NEUTRAL, false, false);
+        int pingFocusInk = DeviceGlassDrawables.pillInkColor(DeviceGlassDrawables.VARIANT_NEUTRAL, false, true);
+        TextView pingBtn = label(8.6f, pingNormalInk, R.string.font_medium);
         pingBtn.setText("PING");
+        pingBtn.setGravity(Gravity.CENTER);
+        pingBtn.setSingleLine(true);
         pingBtn.setLetterSpacing(0.08f);
-        pingBtn.setPadding(dp(7), dp(2), dp(7), dp(2));
+        pingBtn.setPadding(dp(9), 0, dp(9), 0);
         pingBtn.setFocusable(interactive);
         pingBtn.setClickable(interactive);
-        GradientDrawable pingNormal = new GradientDrawable();
-        pingNormal.setColor(0x28FFFFFF);
-        pingNormal.setCornerRadius(dp(999));
-        pingNormal.setStroke(Math.max(1, dp(0.8f)), 0x66FFFFFF);
-        GradientDrawable pingFocus = new GradientDrawable();
-        pingFocus.setColor(0xEEFFFC00);
-        pingFocus.setCornerRadius(dp(999));
+        Drawable pingNormal = DeviceGlassDrawables.createPillSurface(
+                d, DeviceGlassDrawables.VARIANT_NEUTRAL, false, false);
+        Drawable pingFocus = DeviceGlassDrawables.createPillSurface(
+                d, DeviceGlassDrawables.VARIANT_NEUTRAL, false, true);
         pingBtn.setBackground(pingNormal);
-        pingBtn.setOnFocusChangeListener((v, hasFocus) -> {
-            v.setBackground(hasFocus ? pingFocus : pingNormal);
-            pingBtn.setTextColor(hasFocus ? 0xFF0A1020 : 0xFFE8F5FF);
-            v.animate().scaleX(hasFocus ? 1.1f : 1f).scaleY(hasFocus ? 1.1f : 1f).setDuration(110).start();
-        });
         pingBtn.setOnClickListener(v -> {
             v.playSoundEffect(SoundEffectConstants.CLICK);
             if (pingListener != null) pingListener.onPingClicked(f);
         });
         statusRow.addView(pingBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(23)));
+
+        top.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) scrollRowIntoView(index, true);
+            syncRowContainerState(
+                    container, top, markBtn, trackBtn, pingBtn,
+                    rowUnfocusedBg, rowFocusedBg, rowChildFocusedBg);
+        });
+        markBtn.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) scrollRowIntoView(index, true);
+            v.setBackground(hasFocus ? markFocus : markNormal);
+            markBtn.setImageDrawable(hasFocus ? starFocus : starIdle);
+            v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
+            syncRowContainerState(container, top, markBtn, trackBtn, pingBtn,
+                    rowUnfocusedBg, rowFocusedBg, rowChildFocusedBg);
+        });
+        trackBtn.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) scrollRowIntoView(index, true);
+            v.setBackground(hasFocus ? trackFocus : trackNormal);
+            trackBtn.setTextColor(hasFocus ? trackFocusInk : trackNormalInk);
+            v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
+            syncRowContainerState(container, top, markBtn, trackBtn, pingBtn,
+                    rowUnfocusedBg, rowFocusedBg, rowChildFocusedBg);
+        });
+        pingBtn.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) scrollRowIntoView(index, true);
+            v.setBackground(hasFocus ? pingFocus : pingNormal);
+            pingBtn.setTextColor(hasFocus ? pingFocusInk : pingNormalInk);
+            v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
+            syncRowContainerState(container, top, markBtn, trackBtn, pingBtn,
+                    rowUnfocusedBg, rowFocusedBg, rowChildFocusedBg);
+        });
 
         rowViews.add(top);
         markViews.add(markBtn);
         trackViews.add(trackBtn);
         pingViews.add(pingBtn);
-        container.addView(statusRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(23));
+        srp.topMargin = dp(2);
+        container.addView(statusRow, srp);
         return container;
     }
 
-    private void addIcon(LinearLayout parent, Drawable icon, int sizePx) {
+    private static void syncRowContainerState(LinearLayout container, View top,
+                                              View markBtn, View trackBtn, View pingBtn,
+                                              Drawable rowUnfocusedBg, Drawable rowFocusedBg,
+                                              Drawable rowChildFocusedBg) {
+        if (top.isFocused()) {
+            container.setBackground(rowFocusedBg);
+            container.animate().scaleX(1.018f).scaleY(1.018f).setDuration(120).start();
+        } else if (markBtn.isFocused() || trackBtn.isFocused() || pingBtn.isFocused()) {
+            container.setBackground(rowChildFocusedBg);
+            container.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+        } else {
+            container.setBackground(rowUnfocusedBg);
+            container.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+        }
+    }
+
+    private void addIcon(LinearLayout parent, Drawable icon, int sizePx, boolean addSpacing) {
         ImageView iv = new ImageView(ctx);
         iv.setImageDrawable(icon);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sizePx, sizePx);
-        lp.setMarginStart(dp(6));
+        if (addSpacing) {
+            lp.setMarginStart(dp(5.5f));
+        }
         parent.addView(iv, lp);
     }
 
-    private static String compactAge(long lastUpdatedMs, long nowMs) {
+    static String compactAge(long lastUpdatedMs, long nowMs) {
         if (lastUpdatedMs <= 0) return "--";
         long diffSec = Math.max(0L, (nowMs - lastUpdatedMs) / 1000L);
         if (diffSec < 90L) return "now";
@@ -618,6 +838,68 @@ final class GlassDevicesCard {
         long hours = mins / 60L;
         if (hours < 24L) return hours + "h";
         return (hours / 24L) + "d";
+    }
+
+    static int resolveRestoredRowIndex(int prevRowIdx, int rowCount) {
+        if (prevRowIdx < 0 || rowCount <= 0) return -1;
+        return Math.min(prevRowIdx, rowCount - 1);
+    }
+
+    static boolean shouldPostFocusRestore(boolean shown, boolean interactive, int prevRowIdx, int rowCount) {
+        return shown && interactive && prevRowIdx >= 0 && rowCount > 0;
+    }
+
+    static int computeScrollTargetY(int scrollY, int viewportHeight, int childTop, int childBottom, int padPx) {
+        if (viewportHeight <= 0) return Math.max(0, scrollY);
+        int topEdge = Math.max(0, childTop - padPx);
+        int bottomEdge = childBottom + padPx;
+        if (topEdge < scrollY) {
+            return topEdge;
+        }
+        if (bottomEdge > scrollY + viewportHeight) {
+            return Math.max(0, bottomEdge - viewportHeight);
+        }
+        return Math.max(0, scrollY);
+    }
+
+    static String scrollHintText(int total, int firstVisible, int lastVisible) {
+        if (total <= 0) return "";
+        int first = Math.max(1, Math.min(firstVisible, total));
+        int last = Math.max(first, Math.min(lastVisible, total));
+        boolean hasAbove = first > 1;
+        boolean hasBelow = last < total;
+        String suffix = (hasAbove && hasBelow) ? "  \u2195"
+                : (hasBelow ? "  \u2193" : (hasAbove ? "  \u2191" : ""));
+        return first + "\u2013" + last + " of " + total + suffix;
+    }
+
+    private static final class MaxHeightScrollView extends ScrollView {
+        private final int maxHeightPx;
+
+        MaxHeightScrollView(Context ctx, int maxHeightPx) {
+            super(ctx);
+            this.maxHeightPx = maxHeightPx;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int mode = MeasureSpec.getMode(heightMeasureSpec);
+            int size = MeasureSpec.getSize(heightMeasureSpec);
+            int capped = (mode == MeasureSpec.UNSPECIFIED)
+                    ? maxHeightPx
+                    : Math.min(size, maxHeightPx);
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
+        }
+
+        @Override
+        protected void dispatchDraw(@NonNull Canvas canvas) {
+            // Hardware-accelerated ScrollView with clipChildren=false ancestors can draw
+            // nested scaled row children past its bottom edge unless clipped explicitly here.
+            int save = canvas.save();
+            canvas.clipRect(0, getScrollY(), getWidth(), getScrollY() + getHeight());
+            super.dispatchDraw(canvas);
+            canvas.restoreToCount(save);
+        }
     }
 
     private Bitmap decodeFace(String dataUrl) {
@@ -685,74 +967,35 @@ final class GlassDevicesCard {
         return Math.round(v * d);
     }
 
-    /**
-     * Smoked dark Liquid Glass surface matching {@link LiquidGlass}'s lens-rim look without
-     * coupling to Home's static wallpaper backdrop: high-contrast translucent body, top specular
-     * sheen, upper-left/lower-right lens rim, and dark outer hairline for crisp TV readability.
-     */
-    private static final class LiquidGlassCardDrawable extends Drawable {
-        private final float density;
-        private final float radius;
-        private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint tintGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint hairline = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rf = new RectF();
-        private final RectF inner = new RectF();
-        private int lastW = -1, lastH = -1;
+    /** Online status dot with optional translucent outer halo ring, drawn strictly within bounds. */
+    private static final class StatusDotDrawable extends Drawable {
+        private final Paint corePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final boolean withHalo;
 
-        LiquidGlassCardDrawable(float density) {
-            this.density = density;
-            this.radius = 16f * density;
-            rim.setStyle(Paint.Style.STROKE);
-            rim.setStrokeWidth(Math.max(1.2f, 1.3f * density));
-            hairline.setStyle(Paint.Style.STROKE);
-            hairline.setStrokeWidth(Math.max(1f, 0.9f * density));
-            hairline.setColor(0x66000000);
+        StatusDotDrawable(int color, boolean withHalo) {
+            this.withHalo = withHalo;
+            corePaint.setColor(color);
+            haloPaint.setColor((0x38 << 24) | (color & 0x00FFFFFF));
         }
 
         @Override
         public void draw(@NonNull Canvas c) {
             android.graphics.Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
-            if (w <= 0 || h <= 0) return;
-
-            rf.set(b.left, b.top, b.right, b.bottom);
-            if (w != lastW || h != lastH) {
-                lastW = w;
-                lastH = h;
-                body.setShader(new LinearGradient(0f, rf.top, 0f, rf.bottom,
-                        new int[]{0xD8142038, 0xCF0D172B, 0xDC080F1E},
-                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-                tintGlow.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
-                        new int[]{0x1E6BE3FF, 0x066BE3FF, 0x104CE0B3},
-                        new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-                sheen.setShader(new LinearGradient(0f, rf.top, 0f, rf.top + h * 0.42f,
-                        new int[]{0x28FFFFFF, 0x0BFFFFFF, 0x00FFFFFF},
-                        new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-                rim.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
-                        new int[]{0xBDFFFFFF, 0x2EFFFFFF, 0x1AFFFFFF, 0x7A8FE8FF},
-                        new float[]{0f, 0.34f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+            float r = Math.min(b.width(), b.height()) * 0.5f;
+            if (r <= 0f) return;
+            float cx = b.centerX();
+            float cy = b.centerY();
+            if (withHalo) {
+                c.drawCircle(cx, cy, r, haloPaint);
+                c.drawCircle(cx, cy, r * 0.6f, corePaint);
+            } else {
+                c.drawCircle(cx, cy, r, corePaint);
             }
-
-            c.drawRoundRect(rf, radius, radius, body);
-            c.drawRoundRect(rf, radius, radius, tintGlow);
-
-            c.save();
-            c.clipRect(rf.left, rf.top, rf.right, rf.top + h * 0.42f);
-            c.drawRoundRect(rf, radius, radius, sheen);
-            c.restore();
-
-            float inset = rim.getStrokeWidth() * 0.5f + 0.5f * density;
-            inner.set(rf.left + inset, rf.top + inset, rf.right - inset, rf.bottom - inset);
-            c.drawRoundRect(inner, Math.max(0f, radius - inset), Math.max(0f, radius - inset), rim);
-            c.drawRoundRect(rf, radius, radius, hairline);
         }
 
-        @Override public void setAlpha(int alpha) { }
-        @Override public void setColorFilter(@Nullable ColorFilter cf) { }
+        @Override public void setAlpha(int alpha) { corePaint.setAlpha(alpha); }
+        @Override public void setColorFilter(@Nullable ColorFilter cf) { corePaint.setColorFilter(cf); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 

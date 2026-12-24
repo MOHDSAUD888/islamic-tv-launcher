@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -57,11 +58,12 @@ final class FriendsGlobeScene {
     private final NeonWireframeClockView clockView;
     private final TextView dateText, cityTempText;
     private final LinearLayout controlsBar;
-    private final TextView btnLayers, btnZoomIn, btnZoomOut, btnMapStyle, zoomBadge;
+    private final TextView btnLayers, btnZoomIn, btnZoomOut, btnMapStyle, zoomBadge, hintView;
     private final LinearLayout friendSwitcherBar;
 
     private final double homeLat, homeLon;
     private List<FriendLocation> latestFriends = Collections.emptyList();
+    private boolean debugDeviceFeedActive;
     private boolean mapMode;
     private boolean running;
     private boolean animating;
@@ -132,6 +134,7 @@ final class FriendsGlobeScene {
 
         root = new FrameLayout(ctx);
         root.setBackgroundColor(Color.BLACK);
+        root.setClipChildren(false);
 
         // 1. OpenGL ES 2.0 3D Earth on the right side (CENTER_X_FRACTION = 0.65f).
         globeView = new GlobeTextureView(ctx);
@@ -218,10 +221,10 @@ final class FriendsGlobeScene {
         // 5. Smoked Liquid Glass focusable DEVICES list on the left (OK on any friend flies into 16x street map).
         devicesCard = new GlassDevicesCard(ctx, root);
         FrameLayout.LayoutParams dpLp = new FrameLayout.LayoutParams(
-                dp(310), ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(344), ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
-        dpLp.setMarginStart(dp(32));
-        dpLp.topMargin = dp(164);
+        dpLp.setMarginStart(dp(28));
+        dpLp.topMargin = dp(148);
         devicesCard.getRootView().setLayoutParams(dpLp);
         devicesCard.setInteractive(true);
         devicesCard.setMarkedUserIds(markedUserIds);
@@ -334,6 +337,8 @@ final class FriendsGlobeScene {
         friendSwitcherBar = new LinearLayout(ctx);
         friendSwitcherBar.setOrientation(LinearLayout.HORIZONTAL);
         friendSwitcherBar.setGravity(Gravity.CENTER_VERTICAL);
+        friendSwitcherBar.setClipChildren(false);
+        friendSwitcherBar.setClipToPadding(false);
         friendSwitcherBar.setVisibility(View.GONE);
         FrameLayout.LayoutParams fbp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -342,14 +347,14 @@ final class FriendsGlobeScene {
         root.addView(friendSwitcherBar, fbp);
 
         // 9. Subtle bottom-right remote hint pill so controls are self-explanatory.
-        TextView hint = makeText(9.5f, 0xA6FFFFFF, R.string.font_regular);
-        hint.setText("\u2190 Devices/Track  \u00B7  OK Map  \u00B7  CH+/- Zoom");
+        hintView = makeText(9.5f, 0xA6FFFFFF, R.string.font_regular);
+        hintView.setText("\u2190 Devices/Track  \u00B7  OK Map  \u00B7  CH+/- Zoom");
         FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
         hp.bottomMargin = dp(20);
         hp.setMarginEnd(dp(24));
-        root.addView(hint, hp);
+        root.addView(hintView, hp);
 
         // 10. Trip & Scooter/Car alert popup (Scooter/Car alerts stay active even when zoomed or in Map Mode).
         alertBanner = new FriendAlertBanner(ctx, root);
@@ -364,16 +369,10 @@ final class FriendsGlobeScene {
         firebaseRepo = new FirebaseGlobeRepository(ctx, new FirebaseGlobeRepository.Listener() {
             @Override
             public void onFriendsChanged(List<FriendLocation> activeFriends) {
-                latestFriends = activeFriends != null ? activeFriends : Collections.emptyList();
-                pinOverlay.setFriends(latestFriends);
-                hybridMap.setFriends(latestFriends);
-                devicesCard.setFriends(latestFriends);
-                boolean zoomedOrMap = mapMode || camera.getCurrentZoom() > 1.05f;
-                alertBanner.setTopMode(zoomedOrMap);
-                alertBanner.setSuppressed(zoomedOrMap);
-                alertBanner.onFriendsUpdated(latestFriends);
-                checkPendingPingReply(latestFriends);
-                rebuildFriendSwitcher();
+                if (debugDeviceFeedActive && (activeFriends == null || activeFriends.isEmpty())) {
+                    return;
+                }
+                applyFriendsUpdate(activeFriends);
             }
 
             @Override
@@ -427,6 +426,13 @@ final class FriendsGlobeScene {
         if (!mapMode) {
             globeView.onResumeRender();
             clockView.start();
+        }
+        List<FriendLocation> debugFeed = DebugDeviceFeed.maybeLoad(ctx);
+        if (debugFeed != null) {
+            debugDeviceFeedActive = true;
+            applyFriendsUpdate(debugFeed);
+        } else {
+            debugDeviceFeedActive = false;
         }
         firebaseRepo.start();
         updateClockAndWeather();
@@ -539,6 +545,7 @@ final class FriendsGlobeScene {
         hybridMap.post(hybridMap::focusNearestOrFirst);
         btnMapStyle.setVisibility(View.VISIBLE);
         friendSwitcherBar.setVisibility(View.VISIBLE);
+        hintView.setVisibility(View.GONE);
         alertBanner.setTopMode(true);
         alertBanner.setSuppressed(true);
         rebuildFriendSwitcher();
@@ -557,6 +564,7 @@ final class FriendsGlobeScene {
         hybridMap.trimCaches();
         btnMapStyle.setVisibility(View.GONE);
         friendSwitcherBar.setVisibility(View.GONE);
+        hintView.setVisibility(View.VISIBLE);
         globeView.setVisibility(View.VISIBLE);
         globeView.onResumeRender();
         pinOverlay.setVisibility(View.VISIBLE);
@@ -669,6 +677,19 @@ final class FriendsGlobeScene {
         return true;
     }
 
+    private void applyFriendsUpdate(List<FriendLocation> activeFriends) {
+        latestFriends = activeFriends != null ? activeFriends : Collections.emptyList();
+        pinOverlay.setFriends(latestFriends);
+        hybridMap.setFriends(latestFriends);
+        devicesCard.setFriends(latestFriends);
+        boolean zoomedOrMap = mapMode || camera.getCurrentZoom() > 1.05f;
+        alertBanner.setTopMode(zoomedOrMap);
+        alertBanner.setSuppressed(zoomedOrMap);
+        alertBanner.onFriendsUpdated(latestFriends);
+        checkPendingPingReply(latestFriends);
+        rebuildFriendSwitcher();
+    }
+
     private void rebuildFriendSwitcher() {
         Object focusedTag = null;
         for (int i = 0; i < friendSwitcherBar.getChildCount(); i++) {
@@ -688,15 +709,21 @@ final class FriendsGlobeScene {
             boolean active = f.snapUserId.equals(activeKey);
             String glyph = !f.emoji.isEmpty() ? f.emoji + " " : "";
             String tag = "friend:" + f.snapUserId;
-            TextView pill = makePillButton(glyph + f.displayName);
+            TextView pill = makeDeviceSwitcherPill(glyph + f.displayName, 10.0f);
             pill.setTag(tag);
-            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f);
-            pill.setPadding(dp(11), dp(6), dp(11), dp(6));
-            pill.setBackground(pillBg(active));
-            pill.setTextColor(active ? 0xFF0A1020 : 0xFFFFFFFF);
+            Drawable idleBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_FRIEND, active, false);
+            Drawable focusBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_FRIEND, active, true);
+            int idleInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_FRIEND, active, false);
+            int focusInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_FRIEND, active, true);
+            pill.setBackground(idleBg);
+            pill.setTextColor(idleInk);
             if (!f.platform.isEmpty()) {
                 PlatformBadgeDrawable badge = new PlatformBadgeDrawable(
-                        f.platform, PlatformBadgeDrawable.defaultColor(f.platform, active), dp(11));
+                        f.platform, PlatformBadgeDrawable.defaultColor(f.platform, false), dp(11));
                 pill.setCompoundDrawablesRelative(badge, null, null, null);
                 pill.setCompoundDrawablePadding(dp(4));
             }
@@ -710,15 +737,14 @@ final class FriendsGlobeScene {
                 v.playSoundEffect(SoundEffectConstants.CLICK);
             });
             pill.setOnFocusChangeListener((v, hasFocus) -> {
-                boolean light = hasFocus || active;
-                v.setBackground(pillBg(light));
-                pill.setTextColor(light ? 0xFF0A1020 : 0xFFFFFFFF);
+                v.setBackground(hasFocus ? focusBg : idleBg);
+                pill.setTextColor(hasFocus ? focusInk : idleInk);
                 if (!f.platform.isEmpty()) {
                     PlatformBadgeDrawable badge = new PlatformBadgeDrawable(
-                            f.platform, PlatformBadgeDrawable.defaultColor(f.platform, light), dp(11));
+                            f.platform, PlatformBadgeDrawable.defaultColor(f.platform, hasFocus), dp(11));
                     pill.setCompoundDrawablesRelative(badge, null, null, null);
                 }
-                v.animate().scaleX(hasFocus ? 1.08f : 1f).scaleY(hasFocus ? 1.08f : 1f).setDuration(110).start();
+                v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
             });
             pill.setOnKeyListener((v, kc, ev) -> {
                 if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
@@ -745,16 +771,22 @@ final class FriendsGlobeScene {
             final boolean isMarkedTarget = markedUserIds.contains(actionTarget.snapUserId);
             final boolean isTrackingTarget = hybridMap.isTracking(actionTarget.snapUserId);
 
-            TextView markBtn = makePillButton(isMarkedTarget ? "MARKED" : "MARK");
+            TextView markBtn = makeDeviceSwitcherPill(isMarkedTarget ? "MARKED" : "MARK", 9.5f);
             markBtn.setTag("MARK");
-            markBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            markBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
-            markBtn.setBackground(isMarkedTarget ? markActivePillBg() : pillBg(false));
-            markBtn.setTextColor(isMarkedTarget ? 0xFF0A1020 : 0xFFFFFFFF);
+            Drawable markIdleBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_MARK, isMarkedTarget, false);
+            Drawable markFocusBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_MARK, isMarkedTarget, true);
+            int markIdleInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_MARK, isMarkedTarget, false);
+            int markFocusInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_MARK, isMarkedTarget, true);
+            markBtn.setBackground(markIdleBg);
+            markBtn.setTextColor(markIdleInk);
             markBtn.setOnFocusChangeListener((v, hasFocus) -> {
-                v.setBackground(hasFocus ? pillBg(true) : (isMarkedTarget ? markActivePillBg() : pillBg(false)));
-                markBtn.setTextColor((hasFocus || isMarkedTarget) ? 0xFF0A1020 : 0xFFFFFFFF);
-                v.animate().scaleX(hasFocus ? 1.08f : 1f).scaleY(hasFocus ? 1.08f : 1f).setDuration(110).start();
+                v.setBackground(hasFocus ? markFocusBg : markIdleBg);
+                markBtn.setTextColor(hasFocus ? markFocusInk : markIdleInk);
+                v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
             });
             markBtn.setOnKeyListener((v, kc, ev) -> {
                 if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
@@ -771,16 +803,22 @@ final class FriendsGlobeScene {
             friendSwitcherBar.addView(markBtn, mp);
             if ("MARK".equals(focusedTag)) restoreFocus = markBtn;
 
-            TextView trackBtn = makePillButton(isTrackingTarget ? "TRACKING" : "TRACK");
+            TextView trackBtn = makeDeviceSwitcherPill(isTrackingTarget ? "TRACKING" : "TRACK", 9.5f);
             trackBtn.setTag("TRACK");
-            trackBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            trackBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
-            trackBtn.setBackground(isTrackingTarget ? trackActivePillBg() : pillBg(false));
-            trackBtn.setTextColor(isTrackingTarget ? 0xFF0A1020 : 0xFFFFFFFF);
+            Drawable trackIdleBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_TRACK, isTrackingTarget, false);
+            Drawable trackFocusBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_TRACK, isTrackingTarget, true);
+            int trackIdleInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_TRACK, isTrackingTarget, false);
+            int trackFocusInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_TRACK, isTrackingTarget, true);
+            trackBtn.setBackground(trackIdleBg);
+            trackBtn.setTextColor(trackIdleInk);
             trackBtn.setOnFocusChangeListener((v, hasFocus) -> {
-                v.setBackground(hasFocus ? pillBg(true) : (isTrackingTarget ? trackActivePillBg() : pillBg(false)));
-                trackBtn.setTextColor((hasFocus || isTrackingTarget) ? 0xFF0A1020 : 0xFFFFFFFF);
-                v.animate().scaleX(hasFocus ? 1.08f : 1f).scaleY(hasFocus ? 1.08f : 1f).setDuration(110).start();
+                v.setBackground(hasFocus ? trackFocusBg : trackIdleBg);
+                trackBtn.setTextColor(hasFocus ? trackFocusInk : trackIdleInk);
+                v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
             });
             trackBtn.setOnKeyListener((v, kc, ev) -> {
                 if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
@@ -813,10 +851,23 @@ final class FriendsGlobeScene {
             friendSwitcherBar.addView(trackBtn, tp);
             if ("TRACK".equals(focusedTag)) restoreFocus = trackBtn;
 
-            TextView pingBtn = makePillButton("PING");
+            TextView pingBtn = makeDeviceSwitcherPill("PING", 9.5f);
             pingBtn.setTag("PING");
-            pingBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            pingBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
+            Drawable pingIdleBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_NEUTRAL, false, false);
+            Drawable pingFocusBg = DeviceGlassDrawables.createPillSurface(
+                    d, DeviceGlassDrawables.VARIANT_NEUTRAL, false, true);
+            int pingIdleInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_NEUTRAL, false, false);
+            int pingFocusInk = DeviceGlassDrawables.pillInkColor(
+                    DeviceGlassDrawables.VARIANT_NEUTRAL, false, true);
+            pingBtn.setBackground(pingIdleBg);
+            pingBtn.setTextColor(pingIdleInk);
+            pingBtn.setOnFocusChangeListener((v, hasFocus) -> {
+                v.setBackground(hasFocus ? pingFocusBg : pingIdleBg);
+                pingBtn.setTextColor(hasFocus ? pingFocusInk : pingIdleInk);
+                v.animate().scaleX(hasFocus ? 1.06f : 1f).scaleY(hasFocus ? 1.06f : 1f).setDuration(110).start();
+            });
             pingBtn.setOnKeyListener((v, kc, ev) -> {
                 if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
                 if (kc == KeyEvent.KEYCODE_DPAD_UP) return hybridMap.focusNearestOrFirst();
@@ -836,6 +887,20 @@ final class FriendsGlobeScene {
             View targetFocus = restoreFocus;
             targetFocus.post(targetFocus::requestFocus);
         }
+    }
+
+    private TextView makeDeviceSwitcherPill(String text, float textSizeSp) {
+        TextView btn = new TextView(ctx);
+        btn.setText(text);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
+        btn.setTypeface(UiFont.get(ctx, R.string.font_medium));
+        btn.setIncludeFontPadding(false);
+        btn.setSingleLine(true);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        btn.setFocusable(true);
+        btn.setClickable(true);
+        return btn;
     }
 
     private void toggleMarkedFriend(FriendLocation f) {
@@ -965,22 +1030,6 @@ final class FriendsGlobeScene {
         g.setColor(focused ? 0xFFFFFC00 : 0x8A101C34);
         g.setCornerRadius(dp(18));
         g.setStroke(Math.max(1, dp(focused ? 1.8f : 1f)), focused ? 0xFF6BE3FF : 0x55FFFFFF);
-        return g;
-    }
-
-    private GradientDrawable trackActivePillBg() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0xFF4CE0B3);
-        g.setCornerRadius(dp(18));
-        g.setStroke(Math.max(1, dp(1.2f)), 0xFF6BE3FF);
-        return g;
-    }
-
-    private GradientDrawable markActivePillBg() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0xFFFFD54F);
-        g.setCornerRadius(dp(18));
-        g.setStroke(Math.max(1, dp(1.2f)), 0xFFFFFC00);
         return g;
     }
 
