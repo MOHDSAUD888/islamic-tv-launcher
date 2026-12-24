@@ -341,4 +341,96 @@ final class LocationTrackingPolicyTests: XCTestCase {
         XCTAssertFalse(preserved.movingMode)
         XCTAssertEqual(preserved.reportedSpeedKmh, 10.5, accuracy: 1e-6)
     }
+
+    func testExitGeofenceConstantsAndRecenterLogic() {
+        XCTAssertEqual(LocationTrackingPolicy.exitGeofenceRadiusMeters, 150.0)
+        XCTAssertEqual(LocationTrackingPolicy.exitGeofenceRecenterMeters, 75.0)
+        XCTAssertEqual(LocationTrackingPolicy.exitGeofenceMaxAccuracyMeters, 100.0)
+
+        // Invalid current coordinates never register a region.
+        XCTAssertFalse(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: nil,
+                centerLng: nil,
+                currentLat: 0.0,
+                currentLng: 0.0,
+                accuracyM: 10
+            )
+        )
+        XCTAssertFalse(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: baseLat,
+                centerLng: baseLng,
+                currentLat: .nan,
+                currentLng: baseLng,
+                accuracyM: 10
+            )
+        )
+
+        // No existing center -> register immediately even with coarse initial fix.
+        XCTAssertTrue(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: nil,
+                centerLng: nil,
+                currentLat: baseLat,
+                currentLng: baseLng,
+                accuracyM: 250
+            )
+        )
+
+        let moved40 = shiftedSample(metersNorth: 40, timestampMs: 1_000)
+        XCTAssertFalse(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: baseLat,
+                centerLng: baseLng,
+                currentLat: moved40.lat,
+                currentLng: moved40.lng,
+                accuracyM: 15
+            )
+        )
+
+        let moved74 = shiftedSample(metersNorth: 74, timestampMs: 2_000)
+        XCTAssertFalse(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: baseLat,
+                centerLng: baseLng,
+                currentLat: moved74.lat,
+                currentLng: moved74.lng,
+                accuracyM: 15
+            )
+        )
+
+        let moved76 = shiftedSample(metersNorth: 76, timestampMs: 2_500)
+        XCTAssertTrue(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: baseLat,
+                centerLng: baseLng,
+                currentLat: moved76.lat,
+                currentLng: moved76.lng,
+                accuracyM: 15
+            )
+        )
+
+        // Coarse fixes do not replace an established geofence center.
+        let moved200 = shiftedSample(metersNorth: 200, timestampMs: 3_000)
+        XCTAssertFalse(
+            LocationTrackingPolicy.shouldUpdateExitGeofence(
+                centerLat: baseLat,
+                centerLng: baseLng,
+                currentLat: moved200.lat,
+                currentLng: moved200.lng,
+                accuracyM: 120
+            )
+        )
+    }
+
+    func testClampedGeofenceRadius() {
+        XCTAssertEqual(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: 100_000, desired: 150), 150)
+        XCTAssertEqual(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: 80, desired: 150), 80)
+        XCTAssertNil(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: -1, desired: 150))
+        XCTAssertNil(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: 0, desired: 150))
+        XCTAssertNil(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: .nan, desired: 150))
+        XCTAssertNil(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: .infinity, desired: 150))
+        XCTAssertNil(LocationTrackingPolicy.clampedGeofenceRadius(maxAllowed: 1_000, desired: 0))
+    }
 }

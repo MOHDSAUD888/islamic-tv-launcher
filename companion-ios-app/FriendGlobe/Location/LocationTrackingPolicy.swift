@@ -57,6 +57,9 @@ enum LocationTrackingPolicy {
     static let driftFactor: Double = 0.85
     static let driftMinMeters: Double = 14.0
     static let driftMaxMeters: Double = 40.0
+    static let exitGeofenceRadiusMeters: Double = 150.0
+    static let exitGeofenceRecenterMeters: Double = 75.0
+    static let exitGeofenceMaxAccuracyMeters: Double = 100.0
 
     private static let earthRadiusMeters: Double = 6_371_000.0
     private static let fallbackAccuracyMeters: Double = 15.0
@@ -98,6 +101,40 @@ enum LocationTrackingPolicy {
             return 0
         }
         return max(minHeartbeatDelayMs, intervalMs - elapsed)
+    }
+
+    static func shouldUpdateExitGeofence(
+        centerLat: Double?,
+        centerLng: Double?,
+        currentLat: Double,
+        currentLng: Double,
+        accuracyM: Double,
+        recenterMeters: Double = exitGeofenceRecenterMeters,
+        maxAccuracyMeters: Double = exitGeofenceMaxAccuracyMeters
+    ) -> Bool {
+        guard hasCachedCoordinates(lat: currentLat, lng: currentLng) else { return false }
+        guard let centerLat, let centerLng,
+              hasCachedCoordinates(lat: centerLat, lng: centerLng) else {
+            return true
+        }
+        let validAccuracy = accuracyM.isFinite && accuracyM >= 0
+        guard validAccuracy, accuracyM <= maxAccuracyMeters else { return false }
+        let moved = distanceMeters(
+            lat1: centerLat,
+            lon1: centerLng,
+            lat2: currentLat,
+            lon2: currentLng
+        )
+        return moved >= recenterMeters
+    }
+
+    static func clampedGeofenceRadius(
+        maxAllowed: Double,
+        desired: Double = exitGeofenceRadiusMeters
+    ) -> Double? {
+        guard desired.isFinite, desired > 0 else { return nil }
+        guard maxAllowed.isFinite, maxAllowed > 0 else { return nil }
+        return min(maxAllowed, desired)
     }
 
     static func evaluate(

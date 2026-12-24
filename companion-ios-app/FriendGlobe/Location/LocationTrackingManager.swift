@@ -9,6 +9,7 @@ import UserNotifications
 /// BGAppRefresh scheduling, and `/syncRequests` SSE replies.
 final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManagerDelegate, UNUserNotificationCenterDelegate {
     static let bgRefreshIdentifier = "com.gathin.friendglobe.refresh"
+    static let exitGeofenceIdentifier = "com.gathin.friendglobe.exit_geofence"
     static let gpsOffNotificationId = "friendglobe_gps_off"
     static let tvPingNotificationId = "friendglobe_tv_ping"
 
@@ -17,6 +18,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     private static let syncFallbackDelaySeconds: TimeInterval = 8.0
     private static let idleDistanceFilterMeters: CLLocationDistance = 10
     private static let pushBackgroundTaskName = "FriendGlobePush"
+    private static let wakeBackgroundTaskName = "FriendGlobeWake"
 
     private static let registrationLock = NSLock()
     private static var isBgTaskRegistered = false
@@ -54,6 +56,8 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
     private var isUsingBestAccuracy: Bool?
     private var pendingSyncBoostActive: Bool = false
     private var forceNextFix: Bool = false
+    private var lastGeofenceCenter: (lat: Double, lng: Double)?
+    private var pendingWakeBgTask: BackgroundTaskBox?
 
     init(
         locationManager: CLLocationManager = CLLocationManager(),
@@ -85,6 +89,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         heartbeatTimer?.invalidate()
         statusDebounceWorkItem?.cancel()
         syncFallbackWorkItem?.cancel()
+        pendingWakeBgTask?.end()
         telemetryReader.onStatusChanged = nil
         telemetryReader.stop()
         let center = NotificationCenter.default
@@ -212,7 +217,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         }
     }
 
-    func startTracking() {
+    func startTracking(registerGeofenceFromCache: Bool = true) {
         runOnMain { [weak self] in
             guard let self else { return }
             let status = self.locationManager.authorizationStatus
@@ -224,7 +229,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             }
 
             if self.isTracking {
-                self.ensureRuntimeComponentsActive()
+                self.ensureRuntimeComponentsActive(registerGeofenceFromCache: registerGeofenceFromCache)
                 return
             }
 
@@ -246,6 +251,7 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             if CLLocationManager.significantLocationChangeMonitoringAvailable() {
                 self.locationManager.startMonitoringSignificantLocationChanges()
             }
+            self.configureBackgroundRecoveryMonitors(registerGeofenceFromCache: registerGeofenceFromCache)
 
             self.startSyncListener()
             self.scheduleHeartbeatTimer()
@@ -279,9 +285,11 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             self.isUsingBestAccuracy = nil
             self.pendingSyncBoostActive = false
             self.forceNextFix = false
+            self.endPendingWakeBackgroundTask()
 
             self.locationManager.stopUpdatingLocation()
             self.locationManager.stopMonitoringSignificantLocationChanges()
+            self.stopBackgroundRecoveryMonitors()
             self.telemetryReader.stop()
 
             if Self.hasBGTaskIdentifier {
@@ -333,7 +341,10 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                 self.stopTracking()
                 self.lastStatusMessage = "Location access revoked — sharing paused."
             } else if status == .authorizedAlways, self.isTracking {
+                self.configureBackgroundRecoveryMonitors(registerGeofenceFromCache: true)
                 self.lastStatusMessage = "Live tracking active"
+            } else if status == .authorizedWhenInUse, self.isTracking {
+                self.stopBackgroundRecoveryMonitors()
             } else if Self.isAuthorized(status),
                       !self.isTracking,
                       self.sessionStore?.loadProfile()?.isSharingLocation == true {
@@ -368,11 +379,13 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             )
 
             let force = self.forceNextFix
+            var consumedWakeTask: BackgroundTaskBox?
             if force {
                 self.forceNextFix = false
                 self.pendingSyncBoostActive = false
                 self.syncFallbackWorkItem?.cancel()
                 self.syncFallbackWorkItem = nil
+                consumedWakeTask = self.takePendingWakeBackgroundTask()
             }
 
             let decision = LocationTrackingPolicy.evaluate(
@@ -386,15 +399,29 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             self.lastMoveMs = decision.nextLastMoveMs
             self.lastKnownSample = sample
             self.lastReportedSpeedKmh = decision.reportedSpeedKmh
+            self.updateExitGeofenceIfNeeded(lat: lat, lng: lng, accuracyM: location.horizontalAccuracy)
 
             if decision.movingMode != self.currentMovingMode || force {
                 self.currentMovingMode = decision.movingMode
                 self.applyAccuracyMode(moving: decision.movingMode, forceBest: self.pendingSyncBoostActive)
             }
 
-            guard decision.shouldPush else { return }
+            guard decision.shouldPush else {
+                consumedWakeTask?.end()
+                return
+            }
 
-            let telemetry = self.telemetryReader.read()
+            let rawTelemetry = self.telemetryReader.read()
+            // A valid CoreLocation fix proves Location Services are currently on even before gpsQueue finishes on cold relaunch.
+            let telemetry = DeviceTelemetry(
+                batteryPct: rawTelemetry.batteryPct,
+                charging: rawTelemetry.charging,
+                wifiConnected: rawTelemetry.wifiConnected,
+                cellConnected: rawTelemetry.cellConnected,
+                gpsEnabled: true,
+                btConnected: rawTelemetry.btConnected,
+                btName: rawTelemetry.btName
+            )
             self.previousPushed = sample
             self.lastPushMs = nowMs
             self.persistTelemetry(
@@ -405,14 +432,21 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             )
             self.scheduleHeartbeatTimer()
 
+            let pushBgTask = BackgroundTaskBox(name: Self.pushBackgroundTaskName)
+            pushBgTask.beginIfOnMain()
             Task { [weak self] in
+                defer {
+                    pushBgTask.end()
+                    consumedWakeTask?.end()
+                }
                 guard let self else { return }
                 let ok = await self.pushSnapshot(
                     profile: profile,
                     sample: sample,
                     speedKmh: decision.reportedSpeedKmh,
                     telemetry: telemetry,
-                    timestampMs: nowMs
+                    timestampMs: nowMs,
+                    existingBgTask: pushBgTask
                 )
                 if ok {
                     self.runOnMain { [weak self] in
@@ -423,6 +457,96 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
                     }
                 }
             }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        guard region.identifier == Self.exitGeofenceIdentifier else { return }
+        runOnMain { [weak self] in
+            guard let self else { return }
+            guard self.sessionStore?.loadProfile()?.isSharingLocation == true,
+                  Self.isAuthorized(self.locationManager.authorizationStatus) else {
+                return
+            }
+            self.beginWakeBackgroundTask()
+            self.lastGeofenceCenter = nil
+            self.startTracking(registerGeofenceFromCache: false)
+            self.scheduleSyncBoostWithFallback(restartUpdatesIfTracking: true)
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        let lat = visit.coordinate.latitude
+        let lng = visit.coordinate.longitude
+        guard LocationTrackingPolicy.hasCachedCoordinates(lat: lat, lng: lng) else { return }
+
+        runOnMain { [weak self] in
+            guard let self else { return }
+            guard let profile = self.sessionStore?.loadProfile(),
+                  profile.isSharingLocation,
+                  Self.isAuthorized(self.locationManager.authorizationStatus) else {
+                return
+            }
+            let acc = (visit.horizontalAccuracy.isFinite && visit.horizontalAccuracy >= 0)
+                ? visit.horizontalAccuracy
+                : 50.0
+            let nowMs = Self.nowEpochMs()
+            let visitSample = LocationSample(
+                lat: lat,
+                lng: lng,
+                speedMps: 0,
+                bearingDeg: 0,
+                accuracyM: acc,
+                timestampMs: nowMs
+            )
+
+            self.beginWakeBackgroundTask()
+            self.startTracking(registerGeofenceFromCache: false)
+            self.updateExitGeofenceIfNeeded(lat: lat, lng: lng, accuracyM: acc)
+            self.scheduleSyncBoostWithFallback(restartUpdatesIfTracking: true)
+
+            if self.lastPushMs <= 0 || nowMs - self.lastPushMs >= LocationTrackingPolicy.idleIntervalMs {
+                let rawTelemetry = self.telemetryReader.read()
+                let telemetry = DeviceTelemetry(
+                    batteryPct: rawTelemetry.batteryPct,
+                    charging: rawTelemetry.charging,
+                    wifiConnected: rawTelemetry.wifiConnected,
+                    cellConnected: rawTelemetry.cellConnected,
+                    gpsEnabled: true,
+                    btConnected: rawTelemetry.btConnected,
+                    btName: rawTelemetry.btName
+                )
+                self.lastKnownSample = visitSample
+                self.previousPushed = visitSample
+                self.lastPushMs = nowMs
+                self.persistTelemetry(
+                    sample: visitSample,
+                    speedKmh: 0,
+                    telemetry: telemetry,
+                    timestampMs: nowMs
+                )
+                let visitBgTask = BackgroundTaskBox(name: Self.pushBackgroundTaskName)
+                visitBgTask.beginIfOnMain()
+                Task { [weak self] in
+                    defer { visitBgTask.end() }
+                    guard let self else { return }
+                    _ = await self.pushSnapshot(
+                        profile: profile,
+                        sample: visitSample,
+                        speedKmh: 0,
+                        telemetry: telemetry,
+                        timestampMs: nowMs,
+                        existingBgTask: visitBgTask
+                    )
+                }
+            }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        guard region?.identifier == Self.exitGeofenceIdentifier else { return }
+        runOnMain { [weak self] in
+            self?.lastGeofenceCenter = nil
         }
     }
 
@@ -482,13 +606,93 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         locationManager.activityType = .other
     }
 
-    private func ensureRuntimeComponentsActive() {
+    private func ensureRuntimeComponentsActive(registerGeofenceFromCache: Bool = true) {
         configureLocationManagerForBackground()
+        configureBackgroundRecoveryMonitors(registerGeofenceFromCache: registerGeofenceFromCache)
         telemetryReader.start()
         telemetryReader.refreshGpsEnabled()
         startSyncListener()
         scheduleHeartbeatTimer()
         scheduleBackgroundRefresh()
+    }
+
+    private func configureBackgroundRecoveryMonitors(registerGeofenceFromCache: Bool) {
+        guard locationManager.authorizationStatus == .authorizedAlways else {
+            stopBackgroundRecoveryMonitors()
+            return
+        }
+        locationManager.startMonitoringVisits()
+        if registerGeofenceFromCache {
+            ensureExitGeofenceFromCache()
+        }
+    }
+
+    private func stopBackgroundRecoveryMonitors() {
+        locationManager.stopMonitoringVisits()
+        for region in locationManager.monitoredRegions where region.identifier == Self.exitGeofenceIdentifier {
+            locationManager.stopMonitoring(for: region)
+        }
+        lastGeofenceCenter = nil
+    }
+
+    private func ensureExitGeofenceFromCache() {
+        if let last = lastKnownSample {
+            updateExitGeofenceIfNeeded(lat: last.lat, lng: last.lng, accuracyM: last.accuracyM)
+            return
+        }
+        if let profile = sessionStore?.loadProfile(),
+           LocationTrackingPolicy.hasCachedCoordinates(lat: profile.lat, lng: profile.lng) {
+            updateExitGeofenceIfNeeded(lat: profile.lat, lng: profile.lng, accuracyM: 50.0)
+        }
+    }
+
+    private func updateExitGeofenceIfNeeded(lat: Double, lng: Double, accuracyM: Double) {
+        guard locationManager.authorizationStatus == .authorizedAlways,
+              CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else {
+            return
+        }
+        guard LocationTrackingPolicy.shouldUpdateExitGeofence(
+            centerLat: lastGeofenceCenter?.lat,
+            centerLng: lastGeofenceCenter?.lng,
+            currentLat: lat,
+            currentLng: lng,
+            accuracyM: accuracyM
+        ) else {
+            return
+        }
+        guard let radius = LocationTrackingPolicy.clampedGeofenceRadius(
+            maxAllowed: locationManager.maximumRegionMonitoringDistance,
+            desired: LocationTrackingPolicy.exitGeofenceRadiusMeters
+        ) else {
+            return
+        }
+        let region = CLCircularRegion(
+            center: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+            radius: radius,
+            identifier: Self.exitGeofenceIdentifier
+        )
+        region.notifyOnEntry = false
+        region.notifyOnExit = true
+        lastGeofenceCenter = (lat: lat, lng: lng)
+        locationManager.startMonitoring(for: region)
+    }
+
+    private func beginWakeBackgroundTask() {
+        pendingWakeBgTask?.end()
+        let task = BackgroundTaskBox(name: Self.wakeBackgroundTaskName)
+        task.beginIfOnMain()
+        pendingWakeBgTask = task
+    }
+
+    private func takePendingWakeBackgroundTask() -> BackgroundTaskBox? {
+        let task = pendingWakeBgTask
+        pendingWakeBgTask = nil
+        return task
+    }
+
+    private func endPendingWakeBackgroundTask() {
+        pendingWakeBgTask?.end()
+        pendingWakeBgTask = nil
     }
 
     private func applyAccuracyMode(moving: Bool, forceBest: Bool) {
@@ -628,7 +832,12 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             self.pendingSyncBoostActive = false
             self.syncFallbackWorkItem = nil
             self.applyAccuracyMode(moving: self.currentMovingMode, forceBest: false)
+            if self.lastGeofenceCenter == nil {
+                self.ensureExitGeofenceFromCache()
+            }
+            let wakeTask = self.takePendingWakeBackgroundTask()
             Task { [weak self] in
+                defer { wakeTask?.end() }
                 _ = await self?.pushCachedStatusAsync(forceGpsOff: false)
             }
         }
@@ -781,7 +990,8 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
         sample: LocationSample,
         speedKmh: Double,
         telemetry: DeviceTelemetry,
-        timestampMs: Int64
+        timestampMs: Int64,
+        existingBgTask: BackgroundTaskBox? = nil
     ) async -> Bool {
         guard let rtdbClient, let sessionStore else { return false }
         let writeToken = profile.writeToken.count >= 24
@@ -791,9 +1001,15 @@ final class LocationTrackingManager: NSObject, ObservableObject, CLLocationManag
             ? Int(sample.accuracyM.rounded())
             : 0
 
-        let bgTask = BackgroundTaskBox(name: Self.pushBackgroundTaskName)
-        await bgTask.begin()
-        defer { bgTask.end() }
+        let ownedBgTask: BackgroundTaskBox?
+        if existingBgTask == nil {
+            let bgTask = BackgroundTaskBox(name: Self.pushBackgroundTaskName)
+            await bgTask.begin()
+            ownedBgTask = bgTask
+        } else {
+            ownedBgTask = nil
+        }
+        defer { ownedBgTask?.end() }
 
         do {
             try await rtdbClient.pushLocationPing(
@@ -987,6 +1203,20 @@ private final class BackgroundTaskBox: @unchecked Sendable {
 
     @MainActor
     func begin() {
+        beginLocked()
+    }
+
+    func beginIfOnMain() {
+        if Thread.isMainThread {
+            beginLocked()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.beginLocked()
+            }
+        }
+    }
+
+    private func beginLocked() {
         lock.lock()
         let alreadyEnded = ended
         lock.unlock()

@@ -379,6 +379,19 @@ struct DashboardView: View {
                 action: {}
             )
 
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "info.circle.fill")
+                    .font(.caption)
+                    .foregroundColor(AppTheme.orbitBlue)
+                    .padding(.top, 1)
+
+                Text("Keep Friend Globe in the background — don't swipe it away from the App Switcher, or iOS stops continuous updates until you move far enough or reopen it.")
+                    .font(.caption2)
+                    .foregroundColor(AppTheme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 2)
+
             Button {
                 viewModel.openAppSettings()
             } label: {
