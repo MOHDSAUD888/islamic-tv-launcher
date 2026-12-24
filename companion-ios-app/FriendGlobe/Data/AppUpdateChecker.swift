@@ -15,10 +15,11 @@ enum AppUpdateError: Error, Equatable, Sendable {
     case httpError(statusCode: Int)
 }
 
-/// Read-only version check against Firebase Hosting (`/app/version.json`).
+/// Read-only version check against Firebase Hosting (`/app/ios-version.json`).
 /// Never downloads or installs binaries on iOS.
 enum AppUpdateChecker {
-    static let versionURL = "https://saud-friend-globe-888.web.app/app/version.json"
+    /// Dedicated iOS metadata URL so Android APK bumps never trigger false iOS update banners.
+    static let versionURL = "https://saud-friend-globe-888.web.app/app/ios-version.json"
 
     private static let enUSPOSIX = Locale(identifier: "en_US_POSIX")
     private static let requestTimeoutSec: TimeInterval = 30

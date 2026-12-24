@@ -148,7 +148,7 @@ final class AppUpdateCheckerTests: XCTestCase {
         let query = URLComponents(url: try XCTUnwrap(recordedURL), resolvingAgainstBaseURL: false)?.queryItems ?? []
         XCTAssertEqual(query.first(where: { $0.name == "t" })?.value, "1797875238456")
         XCTAssertEqual(recordedURL?.host, "saud-friend-globe-888.web.app")
-        XCTAssertEqual(recordedURL?.path, "/app/version.json")
+        XCTAssertEqual(recordedURL?.path, "/app/ios-version.json")
 
         let currentBuild = AppUpdateChecker.localBuildNumber(bundle: .main)
         let sameVersionJSON = """
