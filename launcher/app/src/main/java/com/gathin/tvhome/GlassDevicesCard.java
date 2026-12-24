@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -141,8 +142,8 @@ final class GlassDevicesCard {
 
         card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(0x00000000);
-        card.setPadding(dp(8), dp(6), dp(8), dp(6));
+        card.setBackground(new LiquidGlassCardDrawable(d));
+        card.setPadding(dp(11), dp(9), dp(11), dp(9));
         card.setFocusable(false);
         card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
@@ -150,7 +151,7 @@ final class GlassDevicesCard {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView title = label(9.5f, 0xCCFFFFFF, R.string.font_medium);
+        TextView title = label(9.5f, 0xE8EAF2FF, R.string.font_medium);
         title.setText("DEVICES");
         title.setLetterSpacing(0.16f);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -162,7 +163,7 @@ final class GlassDevicesCard {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View topSep = new View(ctx);
-        topSep.setBackgroundColor(0x2EFFFFFF);
+        topSep.setBackgroundColor(0x36FFFFFF);
         LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f)));
         tsp.topMargin = dp(6);
@@ -175,7 +176,7 @@ final class GlassDevicesCard {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                dp(300), ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(306), ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
         lp.setMarginStart(dp(34));
         lp.topMargin = dp(104);
@@ -437,44 +438,63 @@ final class GlassDevicesCard {
         container.addView(top, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Second line: Wi-Fi, Data, GPS, Charging, BT, Ringer (Green=ON, Red=OFF) + TRACK + PING buttons
+        // Second line: Status icons + MARK/TRACK/PING buttons.
+        // For iOS users, show ONLY active/ON (green) icons and hide offline/unsupported ones for a compact row.
         LinearLayout statusRow = new LinearLayout(ctx);
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusRow.setPadding(dp(16), dp(3), dp(4), dp(1));
 
-        // Wi-Fi
-        int wifiColor = f.wifiOn == 1 ? COLOR_GREEN : (f.wifiOn == 0 ? COLOR_RED : COLOR_DIM);
-        addIcon(statusRow, new StatusIcon(StatusIcon.WIFI, wifiColor, f.wifiOn == 0), dp(13));
-        // Mobile Data
-        int cellColor = f.cellOn == 1 ? COLOR_GREEN : (f.cellOn == 0 ? COLOR_RED : COLOR_DIM);
-        addIcon(statusRow, new StatusIcon(StatusIcon.CELL, cellColor, f.cellOn == 0), dp(13));
-        // GPS
-        int gpsColor = f.gpsOn == 1 ? COLOR_GREEN : (f.gpsOn == 0 ? COLOR_RED : COLOR_DIM);
-        addIcon(statusRow, new StatusIcon(StatusIcon.GPS, gpsColor, f.gpsOn == 0), dp(13));
+        boolean showWifi = shouldShowStatusIcon(f.platform, f.wifiOn);
+        boolean showCell = shouldShowStatusIcon(f.platform, f.cellOn);
+        boolean showGps = shouldShowStatusIcon(f.platform, f.gpsOn);
+        boolean showChg = shouldShowStatusIcon(f.platform, f.charging);
+        boolean showBt = shouldShowStatusIcon(f.platform, f.btConnected);
+        int ringerState = "normal".equals(f.ringerMode) ? 1
+                : ("silent".equals(f.ringerMode) || "vibrate".equals(f.ringerMode) ? 0 : -1);
+        boolean showRinger = shouldShowStatusIcon(f.platform, ringerState);
+        boolean hasLeftGroup = showWifi || showCell || showGps;
+        boolean hasRightGroup = showChg || showBt || showRinger;
 
-        // Subtle divider dot
-        TextView sepDot = label(9f, 0x44FFFFFF, R.string.font_regular);
-        sepDot.setText("\u00B7");
-        LinearLayout.LayoutParams sdp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sdp.setMarginStart(dp(6));
-        statusRow.addView(sepDot, sdp);
+        if (showWifi) {
+            int wifiColor = f.wifiOn == 1 ? COLOR_GREEN : (f.wifiOn == 0 ? COLOR_RED : COLOR_DIM);
+            addIcon(statusRow, new StatusIcon(StatusIcon.WIFI, wifiColor, f.wifiOn == 0), dp(13));
+        }
+        if (showCell) {
+            int cellColor = f.cellOn == 1 ? COLOR_GREEN : (f.cellOn == 0 ? COLOR_RED : COLOR_DIM);
+            addIcon(statusRow, new StatusIcon(StatusIcon.CELL, cellColor, f.cellOn == 0), dp(13));
+        }
+        if (showGps) {
+            int gpsColor = f.gpsOn == 1 ? COLOR_GREEN : (f.gpsOn == 0 ? COLOR_RED : COLOR_DIM);
+            addIcon(statusRow, new StatusIcon(StatusIcon.GPS, gpsColor, f.gpsOn == 0), dp(13));
+        }
 
-        // Charging
-        int chgColor = f.charging == 1 ? COLOR_GREEN : (f.charging == 0 ? 0x66FFFFFF : COLOR_DIM);
-        addIcon(statusRow, new StatusIcon(StatusIcon.BOLT, chgColor, f.charging == 0), dp(12));
-        // Bluetooth
-        int btColor = f.btConnected == 1 ? COLOR_GREEN : (f.btConnected == 0 ? COLOR_RED : COLOR_DIM);
-        boolean btSlash = f.btConnected == 0 && "Off".equalsIgnoreCase(f.btName);
-        addIcon(statusRow, new StatusIcon(StatusIcon.BT, btColor, btSlash), dp(12));
-        // Ringer
-        int ringerType = "silent".equals(f.ringerMode) ? StatusIcon.BELL_OFF
-                : ("vibrate".equals(f.ringerMode) ? StatusIcon.VIBRATE : StatusIcon.BELL);
-        int ringerColor = "silent".equals(f.ringerMode) ? COLOR_RED
-                : ("vibrate".equals(f.ringerMode) ? COLOR_AMBER
-                : ("normal".equals(f.ringerMode) ? COLOR_GREEN : COLOR_DIM));
-        addIcon(statusRow, new StatusIcon(ringerType, ringerColor, false), dp(12));
+        if (hasLeftGroup && hasRightGroup) {
+            TextView sepDot = label(9f, 0x55FFFFFF, R.string.font_regular);
+            sepDot.setText("\u00B7");
+            LinearLayout.LayoutParams sdp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sdp.setMarginStart(dp(6));
+            statusRow.addView(sepDot, sdp);
+        }
+
+        if (showChg) {
+            int chgColor = f.charging == 1 ? COLOR_GREEN : (f.charging == 0 ? 0x66FFFFFF : COLOR_DIM);
+            addIcon(statusRow, new StatusIcon(StatusIcon.BOLT, chgColor, f.charging == 0), dp(12));
+        }
+        if (showBt) {
+            int btColor = f.btConnected == 1 ? COLOR_GREEN : (f.btConnected == 0 ? COLOR_RED : COLOR_DIM);
+            boolean btSlash = f.btConnected == 0 && "Off".equalsIgnoreCase(f.btName);
+            addIcon(statusRow, new StatusIcon(StatusIcon.BT, btColor, btSlash), dp(12));
+        }
+        if (showRinger) {
+            int ringerType = "silent".equals(f.ringerMode) ? StatusIcon.BELL_OFF
+                    : ("vibrate".equals(f.ringerMode) ? StatusIcon.VIBRATE : StatusIcon.BELL);
+            int ringerColor = "silent".equals(f.ringerMode) ? COLOR_RED
+                    : ("vibrate".equals(f.ringerMode) ? COLOR_AMBER
+                    : ("normal".equals(f.ringerMode) ? COLOR_GREEN : COLOR_DIM));
+            addIcon(statusRow, new StatusIcon(ringerType, ringerColor, false), dp(12));
+        }
 
         // Spacer
         statusRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -657,8 +677,83 @@ final class GlassDevicesCard {
         return tv;
     }
 
+    static boolean shouldShowStatusIcon(String platform, int state) {
+        return !"ios".equals(platform) || state == 1;
+    }
+
     private int dp(float v) {
         return Math.round(v * d);
+    }
+
+    /**
+     * Smoked dark Liquid Glass surface matching {@link LiquidGlass}'s lens-rim look without
+     * coupling to Home's static wallpaper backdrop: high-contrast translucent body, top specular
+     * sheen, upper-left/lower-right lens rim, and dark outer hairline for crisp TV readability.
+     */
+    private static final class LiquidGlassCardDrawable extends Drawable {
+        private final float density;
+        private final float radius;
+        private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tintGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hairline = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        private final RectF inner = new RectF();
+        private int lastW = -1, lastH = -1;
+
+        LiquidGlassCardDrawable(float density) {
+            this.density = density;
+            this.radius = 16f * density;
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeWidth(Math.max(1.2f, 1.3f * density));
+            hairline.setStyle(Paint.Style.STROKE);
+            hairline.setStrokeWidth(Math.max(1f, 0.9f * density));
+            hairline.setColor(0x66000000);
+        }
+
+        @Override
+        public void draw(@NonNull Canvas c) {
+            android.graphics.Rect b = getBounds();
+            int w = b.width();
+            int h = b.height();
+            if (w <= 0 || h <= 0) return;
+
+            rf.set(b.left, b.top, b.right, b.bottom);
+            if (w != lastW || h != lastH) {
+                lastW = w;
+                lastH = h;
+                body.setShader(new LinearGradient(0f, rf.top, 0f, rf.bottom,
+                        new int[]{0xD8142038, 0xCF0D172B, 0xDC080F1E},
+                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                tintGlow.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
+                        new int[]{0x1E6BE3FF, 0x066BE3FF, 0x104CE0B3},
+                        new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+                sheen.setShader(new LinearGradient(0f, rf.top, 0f, rf.top + h * 0.42f,
+                        new int[]{0x28FFFFFF, 0x0BFFFFFF, 0x00FFFFFF},
+                        new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+                rim.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
+                        new int[]{0xBDFFFFFF, 0x2EFFFFFF, 0x1AFFFFFF, 0x7A8FE8FF},
+                        new float[]{0f, 0.34f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+            }
+
+            c.drawRoundRect(rf, radius, radius, body);
+            c.drawRoundRect(rf, radius, radius, tintGlow);
+
+            c.save();
+            c.clipRect(rf.left, rf.top, rf.right, rf.top + h * 0.42f);
+            c.drawRoundRect(rf, radius, radius, sheen);
+            c.restore();
+
+            float inset = rim.getStrokeWidth() * 0.5f + 0.5f * density;
+            inner.set(rf.left + inset, rf.top + inset, rf.right - inset, rf.bottom - inset);
+            c.drawRoundRect(inner, Math.max(0f, radius - inset), Math.max(0f, radius - inset), rim);
+            c.drawRoundRect(rf, radius, radius, hairline);
+        }
+
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(@Nullable ColorFilter cf) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     /** Crisp tiny vector status glyphs so TV fonts never show missing-glyph boxes. */

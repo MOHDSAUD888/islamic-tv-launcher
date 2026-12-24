@@ -3,8 +3,22 @@ package com.gathin.tvhome;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class FriendLocationPlatformTest {
+
+    @Test
+    public void statusIconVisibilityHidesOfflineAndUnknownOnlyForIos() {
+        assertTrue(GlassDevicesCard.shouldShowStatusIcon("ios", 1));
+        assertFalse(GlassDevicesCard.shouldShowStatusIcon("ios", 0));
+        assertFalse(GlassDevicesCard.shouldShowStatusIcon("ios", -1));
+
+        assertTrue(GlassDevicesCard.shouldShowStatusIcon("android", 1));
+        assertTrue(GlassDevicesCard.shouldShowStatusIcon("android", 0));
+        assertTrue(GlassDevicesCard.shouldShowStatusIcon("android", -1));
+        assertTrue(GlassDevicesCard.shouldShowStatusIcon("", 0));
+    }
 
     @Test
     public void resolvePlatformAcceptsExplicitAndFallsBackForAndroidRinger() {
