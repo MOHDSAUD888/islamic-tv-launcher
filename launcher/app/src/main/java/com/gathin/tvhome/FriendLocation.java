@@ -33,6 +33,7 @@ final class FriendLocation {
     final boolean sharingLocation;
     final long lastUpdated;
     final String deviceId;
+    final String platform; // "", "android", "ios"
 
     FriendLocation(String snapUserId, String displayName, String bitmojiAvatarUrl,
                    double lat, double lng, boolean sharingLocation, long lastUpdated) {
@@ -93,6 +94,17 @@ final class FriendLocation {
                    int btConnected, String btName, int charging, String ringerMode,
                    int wifiOn, int cellOn, int gpsOn,
                    boolean sharingLocation, long lastUpdated, String deviceId) {
+        this(snapUserId, displayName, bitmojiAvatarUrl, emoji, vehiclePref,
+                lat, lng, speedKmh, courseDeg, accuracyM, batteryPct, btConnected, btName,
+                charging, ringerMode, wifiOn, cellOn, gpsOn, sharingLocation, lastUpdated, deviceId, "");
+    }
+
+    FriendLocation(String snapUserId, String displayName, String bitmojiAvatarUrl,
+                   String emoji, String vehiclePref,
+                   double lat, double lng, double speedKmh, double courseDeg, double accuracyM, int batteryPct,
+                   int btConnected, String btName, int charging, String ringerMode,
+                   int wifiOn, int cellOn, int gpsOn,
+                   boolean sharingLocation, long lastUpdated, String deviceId, String platform) {
         this.snapUserId = snapUserId != null ? snapUserId : "";
         this.displayName = (displayName != null && !displayName.trim().isEmpty()) ? displayName.trim() : "Friend";
         this.bitmojiAvatarUrl = bitmojiAvatarUrl != null ? bitmojiAvatarUrl.trim() : "";
@@ -115,6 +127,20 @@ final class FriendLocation {
         this.sharingLocation = sharingLocation;
         this.lastUpdated = lastUpdated;
         this.deviceId = deviceId != null ? deviceId.trim().toLowerCase(Locale.US) : "";
+        this.platform = resolvePlatform(platform, this.ringerMode);
+    }
+
+    /**
+     * Normalizes explicit {@code platform} telemetry values to {@code "android"}, {@code "ios"},
+     * or {@code ""}. Falls back to {@code "android"} when an older ping omits {@code platform}
+     * but includes Android-only {@code ringer} mode.
+     */
+    static String resolvePlatform(String rawPlatform, String ringerMode) {
+        String p = rawPlatform != null ? rawPlatform.trim().toLowerCase(Locale.US) : "";
+        if ("android".equals(p)) return "android";
+        if ("ios".equals(p) || "iphone".equals(p) || "ipad".equals(p) || "apple".equals(p)) return "ios";
+        String r = ringerMode != null ? ringerMode.trim() : "";
+        return r.isEmpty() ? "" : "android";
     }
 
     /** Deduplicates multiple auth UIDs sharing the same non-empty deviceId, keeping the newest ping. */

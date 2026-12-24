@@ -83,6 +83,7 @@ class UserLocationPayloadTest {
             timestampSec = 1797875238L
         )
         assertEquals("location", ping["_type"])
+        assertEquals("android", ping["platform"])
         assertEquals("SK", ping["tid"])
         assertEquals(42, ping["vel"])
         assertEquals(88, ping["batt"])

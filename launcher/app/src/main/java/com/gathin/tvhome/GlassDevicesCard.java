@@ -400,6 +400,12 @@ final class GlassDevicesCard {
         name.setTypeface(UiFont.get(ctx, R.string.font_medium), Typeface.BOLD);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
+        if (!f.platform.isEmpty()) {
+            PlatformBadgeDrawable badge = new PlatformBadgeDrawable(
+                    f.platform, PlatformBadgeDrawable.defaultColor(f.platform, false), dp(12));
+            name.setCompoundDrawablesRelative(badge, null, null, null);
+            name.setCompoundDrawablePadding(dp(4));
+        }
         name.setText(glyph + f.displayName);
         top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 

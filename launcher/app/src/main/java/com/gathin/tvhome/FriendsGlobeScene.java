@@ -685,6 +685,12 @@ final class FriendsGlobeScene {
             pill.setPadding(dp(11), dp(6), dp(11), dp(6));
             pill.setBackground(pillBg(active));
             pill.setTextColor(active ? 0xFF0A1020 : 0xFFFFFFFF);
+            if (!f.platform.isEmpty()) {
+                PlatformBadgeDrawable badge = new PlatformBadgeDrawable(
+                        f.platform, PlatformBadgeDrawable.defaultColor(f.platform, active), dp(11));
+                pill.setCompoundDrawablesRelative(badge, null, null, null);
+                pill.setCompoundDrawablePadding(dp(4));
+            }
             pill.setOnClickListener(v -> {
                 if (hybridMap.isTracking(f.snapUserId)) {
                     hybridMap.startTracking(f);
@@ -695,8 +701,14 @@ final class FriendsGlobeScene {
                 v.playSoundEffect(SoundEffectConstants.CLICK);
             });
             pill.setOnFocusChangeListener((v, hasFocus) -> {
-                v.setBackground(pillBg(hasFocus || active));
-                pill.setTextColor((hasFocus || active) ? 0xFF0A1020 : 0xFFFFFFFF);
+                boolean light = hasFocus || active;
+                v.setBackground(pillBg(light));
+                pill.setTextColor(light ? 0xFF0A1020 : 0xFFFFFFFF);
+                if (!f.platform.isEmpty()) {
+                    PlatformBadgeDrawable badge = new PlatformBadgeDrawable(
+                            f.platform, PlatformBadgeDrawable.defaultColor(f.platform, light), dp(11));
+                    pill.setCompoundDrawablesRelative(badge, null, null, null);
+                }
                 v.animate().scaleX(hasFocus ? 1.08f : 1f).scaleY(hasFocus ? 1.08f : 1f).setDuration(110).start();
             });
             pill.setOnKeyListener((v, kc, ev) -> {

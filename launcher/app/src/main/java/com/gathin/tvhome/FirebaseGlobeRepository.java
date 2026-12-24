@@ -245,7 +245,7 @@ final class FirebaseGlobeRepository {
                                             cur.lat, cur.lng, cur.speedKmh, cur.courseDeg, cur.accuracyM, cur.batteryPct,
                                             cur.btConnected, cur.btName, cur.charging, cur.ringerMode,
                                             cur.wifiOn, cur.cellOn, cur.gpsOn,
-                                            true, cur.lastUpdated, entry.deviceId));
+                                            true, cur.lastUpdated, entry.deviceId, cur.platform));
                                 }
                             }
                         }
@@ -330,11 +330,12 @@ final class FirebaseGlobeRepository {
                 int cellOn = cellObj == null ? -1 : (cellObj ? 1 : 0);
                 Boolean gpsObj = bool(ping.child("gps").getValue());
                 int gpsOn = gpsObj == null ? -1 : (gpsObj ? 1 : 0);
+                String platform = str(ping.child("platform").getValue());
 
                 FriendLocation loc = new FriendLocation(
                         entry.uid, reg.displayName, reg.photoData, reg.emoji, reg.vehiclePref,
                         lat, lng, speedKmh, course, acc, batt, bt, btName, chg, ringer,
-                        wifiOn, cellOn, gpsOn, true, updatedMs, reg.deviceId);
+                        wifiOn, cellOn, gpsOn, true, updatedMs, reg.deviceId, platform);
                 if (loc.hasValidCoordinates()) {
                     ownTracksSource.put(entry.uid, loc);
                     emitMerged();

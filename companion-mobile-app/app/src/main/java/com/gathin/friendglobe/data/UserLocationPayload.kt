@@ -139,6 +139,7 @@ object UserPayloadValidator {
     ): Map<String, Any> {
         val map = mutableMapOf<String, Any>(
             "_type" to "location",
+            "platform" to "android",
             "lat" to lat.coerceIn(-90.0, 90.0),
             "lon" to lng.coerceIn(-180.0, 180.0),
             "tst" to timestampSec,

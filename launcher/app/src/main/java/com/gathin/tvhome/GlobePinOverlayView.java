@@ -430,22 +430,27 @@ final class GlobePinOverlayView extends View {
         if (!dist.isEmpty()) sub = dist + " · " + sub;
         String btText = friend.btStatusText();
         int btColor = friend.btConnected == 1 ? 0xFF4CE0B3 : 0xFFFF8A80;
-        drawLabelPill(c, x, y + r + 5f * density, friend.displayName, sub,
+        drawLabelPill(c, x, y + r + 5f * density, friend.platform, friend.displayName, sub,
                 btText.isEmpty() ? null : btText, btColor, scale, pinAlpha);
     }
 
     private void drawLabelPill(Canvas c, float cx, float topY, String line1, String line2, float scale, int alpha255) {
-        drawLabelPill(c, cx, topY, line1, line2, null, 0xCCFFFFFF, scale, alpha255);
+        drawLabelPill(c, cx, topY, "", line1, line2, null, 0xCCFFFFFF, scale, alpha255);
     }
 
-    private void drawLabelPill(Canvas c, float cx, float topY, String line1, String line2,
+    private void drawLabelPill(Canvas c, float cx, float topY, String platform, String line1, String line2,
                                String line3, int line3Color, float scale, int alpha255) {
         textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextSize(10.5f * density * scale);
         subTextPaint.setColor(0xCCFFFFFF);
         subTextPaint.setTextSize(9f * density * scale);
 
-        float w1 = textPaint.measureText(line1);
+        boolean hasBadge = platform != null && !platform.isEmpty();
+        float badgeSize = hasBadge ? 10.5f * density * scale : 0f;
+        float badgeGap = hasBadge ? 3.5f * density * scale : 0f;
+
+        float textW1 = textPaint.measureText(line1);
+        float w1 = badgeSize + badgeGap + textW1;
         float w2 = line2 != null ? subTextPaint.measureText(line2) : 0f;
         float w3 = line3 != null ? subTextPaint.measureText(line3) : 0f;
         float hPad = 8f * density * scale;
@@ -465,7 +470,15 @@ final class GlobePinOverlayView extends View {
         c.drawRoundRect(pillRect, corner, corner, pillBorderPaint);
 
         float y1 = topY + vPad + textPaint.getTextSize() * 0.85f;
-        c.drawText(line1, cx, y1, textPaint);
+        if (hasBadge) {
+            float rowLeft = cx - w1 * 0.5f;
+            float badgeTop = y1 - badgeSize * 0.86f;
+            PlatformBadgeDrawable.drawBadge(c, platform, rowLeft, badgeTop, badgeSize,
+                    PlatformBadgeDrawable.defaultColor(platform, false), alpha255);
+            c.drawText(line1, rowLeft + badgeSize + badgeGap + textW1 * 0.5f, y1, textPaint);
+        } else {
+            c.drawText(line1, cx, y1, textPaint);
+        }
         if (line2 != null) {
             float y2 = y1 + subTextPaint.getTextSize() * 1.15f;
             subTextPaint.setAlpha(Math.min(210, alpha255));
