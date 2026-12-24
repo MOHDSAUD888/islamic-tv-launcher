@@ -35,3 +35,13 @@ companion-mobile-app/app/google-services.json
 *.keystore
 *.p12
 *.key
+
+# Friend Globe iOS companion app build outputs and secrets
+companion-ios-app/Config/GoogleService-Info.plist
+companion-ios-app/Config/FirebaseConfig.plist
+companion-ios-app/FriendGlobe/GoogleService-Info.plist
+companion-ios-app/FriendGlobe/FirebaseConfig.plist
+companion-ios-app/*.xcodeproj/
+companion-ios-app/build/
+*.ipa
+*.mobileprovision
