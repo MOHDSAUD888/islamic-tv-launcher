@@ -54,7 +54,8 @@ final class FriendsGlobeScene {
     private final GlassDevicesCard devicesCard;
     private final FriendAlertBanner alertBanner;
     private final LinearLayout clockBlock;
-    private final TextView clockText, dateText, cityTempText;
+    private final NeonWireframeClockView clockView;
+    private final TextView dateText, cityTempText;
     private final LinearLayout controlsBar;
     private final TextView btnLayers, btnZoomIn, btnZoomOut, btnMapStyle, zoomBadge;
     private final LinearLayout friendSwitcherBar;
@@ -189,36 +190,38 @@ final class FriendsGlobeScene {
         root.addView(hybridMap, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 4. Minimal floating clock + date + weather at top-left.
+        // 4. Animated neon amber->cyan wireframe clock + day/date + temperature at top-left.
         clockBlock = new LinearLayout(ctx);
         clockBlock.setOrientation(LinearLayout.VERTICAL);
 
-        clockText = makeText(46f, 0xF5FFFFFF, R.string.font_medium);
-        clockText.setTypeface(UiFont.get(ctx, R.string.font_medium), Typeface.BOLD);
-        clockBlock.addView(clockText);
+        clockView = new NeonWireframeClockView(ctx);
+        clockBlock.addView(clockView, new LinearLayout.LayoutParams(
+                dp(296), dp(82)));
 
-        dateText = makeText(13f, 0xC8FFFFFF, R.string.font_regular);
-        dateText.setPadding(dp(2), dp(2), 0, 0);
+        dateText = makeText(12.2f, 0xE2EEF8FF, R.string.font_medium);
+        dateText.setLetterSpacing(0.08f);
+        dateText.setPadding(dp(12), dp(0), 0, 0);
         clockBlock.addView(dateText);
 
-        cityTempText = makeText(11f, 0xFF4CE0B3, R.string.font_medium);
-        cityTempText.setPadding(dp(2), dp(4), 0, 0);
+        cityTempText = makeText(11.2f, 0xFF6BE3FF, R.string.font_medium);
+        cityTempText.setLetterSpacing(0.04f);
+        cityTempText.setPadding(dp(12), dp(3), 0, 0);
         clockBlock.addView(cityTempText);
 
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
-        cp.setMarginStart(dp(38));
-        cp.topMargin = dp(46);
+        cp.setMarginStart(dp(22));
+        cp.topMargin = dp(24);
         root.addView(clockBlock, cp);
 
-        // 5. Transparent focusable DEVICES list on the left (OK on any friend flies into 16x street map).
+        // 5. Smoked Liquid Glass focusable DEVICES list on the left (OK on any friend flies into 16x street map).
         devicesCard = new GlassDevicesCard(ctx, root);
         FrameLayout.LayoutParams dpLp = new FrameLayout.LayoutParams(
                 dp(310), ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
         dpLp.setMarginStart(dp(32));
-        dpLp.topMargin = dp(176);
+        dpLp.topMargin = dp(164);
         devicesCard.getRootView().setLayoutParams(dpLp);
         devicesCard.setInteractive(true);
         devicesCard.setMarkedUserIds(markedUserIds);
@@ -421,7 +424,10 @@ final class FriendsGlobeScene {
 
     void start() {
         running = true;
-        if (!mapMode) globeView.onResumeRender();
+        if (!mapMode) {
+            globeView.onResumeRender();
+            clockView.start();
+        }
         firebaseRepo.start();
         updateClockAndWeather();
         handler.removeCallbacks(clockTick);
@@ -440,6 +446,7 @@ final class FriendsGlobeScene {
         Choreographer.getInstance().removeFrameCallback(frameCb);
         handler.removeCallbacksAndMessages(null);
         globeView.onPauseRender();
+        clockView.stop();
         hybridMap.trimCaches();
         firebaseRepo.stop();
     }
@@ -517,6 +524,7 @@ final class FriendsGlobeScene {
         globeView.onPauseRender();
         globeView.setVisibility(View.INVISIBLE);
         pinOverlay.setVisibility(View.GONE);
+        clockView.stop();
         clockBlock.setVisibility(View.GONE);
         devicesCard.setVisible(false);
         hybridMap.setVisibility(View.VISIBLE);
@@ -553,6 +561,7 @@ final class FriendsGlobeScene {
         globeView.onResumeRender();
         pinOverlay.setVisibility(View.VISIBLE);
         clockBlock.setVisibility(View.VISIBLE);
+        if (running) clockView.start();
         devicesCard.setVisible(true);
         zoomBadge.setVisibility(camera.getCurrentZoom() > 1.05f ? View.VISIBLE : View.GONE);
         camera.resetOverview();
@@ -891,12 +900,14 @@ final class FriendsGlobeScene {
     private void updateClockAndWeather() {
         long now = System.currentTimeMillis();
         Date date = new Date(now);
-        clockText.setText(new SimpleDateFormat("h:mm a", Locale.US).format(date));
-        dateText.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.US).format(date));
+        clockView.setTimeText(new SimpleDateFormat("hh:mm", Locale.US).format(date));
+        String amPm = new SimpleDateFormat("a", Locale.US).format(date);
+        String dayDate = new SimpleDateFormat("EEEE, d MMMM", Locale.US).format(date);
+        dateText.setText(dayDate.toUpperCase(Locale.US) + " \u00B7 " + amPm);
         Weather.Now w = Weather.cached(ctx);
         String city = Salah.cityName(ctx);
         cityTempText.setText(w != null
-                ? String.format(Locale.US, "%s \u00B7 %.0f\u00B0 \u00B7 %s", city, w.temp, Weather.describe(w.code))
+                ? String.format(Locale.US, "%s \u00B7 %.0f\u00B0C \u00B7 %s", city, w.temp, Weather.describe(w.code))
                 : city);
         if (!mapMode) {
             globeView.setCamera(camera.getCurrentLat(), camera.getCurrentLon(),
