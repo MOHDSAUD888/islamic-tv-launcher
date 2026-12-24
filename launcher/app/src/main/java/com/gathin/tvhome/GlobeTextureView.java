@@ -60,27 +60,6 @@ final class GlobeTextureView extends TextureView implements TextureView.SurfaceT
             "    p += dot(p, p + 45.32);\n" +
             "    return fract(p.x * p.y);\n" +
             "}\n" +
-            "// Evaluates one tilted orbital ellipse ring + riding satellite dot + tail.\n" +
-            "// Returns vec2(intensity, frontMask) where frontMask=1 means in front of Earth.\n" +
-            "vec2 orbitRing(vec2 uv, float tiltRad, float a, float b, float speed, float phase, float dir) {\n" +
-            "    float ct = cos(tiltRad);\n" +
-            "    float st = sin(tiltRad);\n" +
-            "    vec2 q = vec2(uv.x * ct + uv.y * st, -uv.x * st + uv.y * ct);\n" +
-            "    float ell = sqrt((q.x * q.x) / (a * a) + (q.y * q.y) / (b * b));\n" +
-            "    float line = smoothstep(0.015, 0.002, abs(ell - 1.0));\n" +
-            "    float front = q.y < 0.0 ? 1.0 : 0.0;\n" +
-            "    float ang = atan(q.y / b, q.x / a);\n" +
-            "    float satAng = mod(uTime * speed * dir + phase, TAU);\n" +
-            "    if (satAng > PI) satAng -= TAU;\n" +
-            "    float diff = mod((satAng - ang) * dir + TAU, TAU);\n" +
-            "    float tail = exp(-diff * 3.8) * smoothstep(1.3, 0.0, diff);\n" +
-            "    vec2 satPos = vec2(cos(satAng) * a, sin(satAng) * b);\n" +
-            "    float dSat = length(q - satPos);\n" +
-            "    float satGlow = smoothstep(0.060, 0.0, dSat) * 0.85;\n" +
-            "    float satCore = smoothstep(0.019, 0.005, dSat) * 1.4;\n" +
-            "    float ringVal = line * (0.20 + 0.65 * tail) + satGlow + satCore;\n" +
-            "    return vec2(ringVal, front);\n" +
-            "}\n" +
             "void main() {\n" +
             "    vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);\n" +
             "    float sy = clamp(px.y / max(1.0, uRes.y), 0.0, 1.0);\n" +
@@ -122,14 +101,6 @@ final class GlobeTextureView extends TextureView implements TextureView.SurfaceT
             "    float v = (uGlobeCenter.y - px.y) / uRadius;\n" +
             "    float rho2 = u * u + v * v;\n" +
             "    float rho = sqrt(rho2);\n" +
-            "    vec2 orbUv = vec2(u, -v);\n" +
-            "    vec2 ringCyan = orbitRing(orbUv, -0.40, 1.24, 0.34, 0.42, 0.5, 1.0);\n" +
-            "    vec2 ringAmber = orbitRing(orbUv, 0.32, 1.35, 0.25, 0.28, 2.4, -1.0);\n" +
-            "    vec3 cyanCol = vec3(0.36, 0.88, 1.0);\n" +
-            "    vec3 amberCol = vec3(1.0, 0.71, 0.31);\n" +
-            "    // Back halves of orbital rings (occluded naturally behind Earth).\n" +
-            "    if (ringCyan.y < 0.5) col += cyanCol * ringCyan.x * 0.55;\n" +
-            "    if (ringAmber.y < 0.5) col += amberCol * ringAmber.x * 0.52;\n" +
             "    // 2. Breathing atmosphere halo.\n" +
             "    float haloReach = 1.16 + 0.028 * sin(uTime * 1.15);\n" +
             "    if (rho < haloReach && rho2 >= 0.97) {\n" +
@@ -172,9 +143,6 @@ final class GlobeTextureView extends TextureView implements TextureView.SurfaceT
             "        float edgeAlpha = smoothstep(1.0, 0.985, rho2);\n" +
             "        col = mix(col, earthCol, edgeAlpha);\n" +
             "    }\n" +
-            "    // 4. Front halves of orbital rings + glowing satellite dots.\n" +
-            "    if (ringCyan.y >= 0.5) col += cyanCol * ringCyan.x * 0.78;\n" +
-            "    if (ringAmber.y >= 0.5) col += amberCol * ringAmber.x * 0.75;\n" +
             "    float topCorner = smoothstep(uRes.y * 0.42, 0.0, px.y) * smoothstep(uRes.x * 0.55, 0.0, px.x);\n" +
             "    col *= (1.0 - 0.48 * topCorner);\n" +
             "    float dockShade = smoothstep(uRes.y * 0.60, uRes.y, px.y);\n" +
